@@ -4,6 +4,7 @@ use crate::*;
 mod explorer;
 mod journal;
 mod lyrics;
+mod migrate;
 use winrust_common::install::owned;
 mod put;
 mod search;
@@ -19,7 +20,7 @@ mod topbar;
 mod trial;
 mod winreg;
 mod wintools_links;
-pub(crate) use {explorer::*, journal::*, put::*, search::*, session::*, shell::*, sid::*, taskmgr::*, tools::*, topbar::*, trial::*, winreg::*};
+pub(crate) use {explorer::*, journal::*, migrate::*, put::*, search::*, session::*, shell::*, sid::*, taskmgr::*, tools::*, topbar::*, trial::*, winreg::*};
 
 /// True when a registry `add` or `delete` targets an Image File Execution Options (IFEO) key.
 pub(crate) fn is_ifeo_mutation(op: &str, key: &str) -> bool {
@@ -181,6 +182,7 @@ pub(crate) fn install_plugin(i: usize) -> Result<String, String> {
     let (inst, uninst) = p.actions.ok_or(tr!("installer.installation_is_not_available"))?;
     require_admin()?;
     init().inspect_err(|e| log(&trf!("installer.error_3", p.name, e = e)))?; // before anything is written: no user, no install
+    migrate_legacy_layout();
     let was = (p.installed)(); // already installed = an update: a failure must not remove the working copy
     WARN.lock().unwrap().clear();
     // one per run is enough: Windows keeps at most one a day, and each try starts PowerShell
@@ -213,6 +215,7 @@ pub(crate) fn uninstall_plugin(i: usize) -> Result<String, String> {
     require_admin()?;
     WARN.lock().unwrap().clear();
     init_soft();
+    migrate_legacy_layout();
     uninst().inspect_err(|e| log(&trf!("installer.uninstall_error", p.name, e = e)))?;
     updater_sync();
     let w = WARN.lock().unwrap().clone();
@@ -286,6 +289,7 @@ pub(crate) fn rollback_with(settings: Settings, mut on_result: impl FnMut(usize,
     require_admin()?;
     WARN.lock().unwrap().clear();
     init_soft();
+    migrate_legacy_layout();
     // reverse install order: rust-explorer (which switched Explorer off) goes before topbar, else the session is left with no panel and no shell
     let mut errs = Vec::new();
     let mut failed_removals: Vec<&'static str> = Vec::new();

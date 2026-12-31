@@ -69,6 +69,7 @@ pub(crate) fn autoupdate_apply() -> Result<String, String> {
     let Some(_lock) = UpdateLock::acquire() else {
         return Err(already_running());
     };
+    crate::install::migrate_legacy_layout();
     let work = home().join(format!("update-{}", std::process::id()));
     let _ = fs::remove_dir_all(&work);
     fs::create_dir_all(&work).map_err(|e| format!("{}: {e}", work.display()))?;
@@ -93,6 +94,7 @@ pub(crate) fn autoupdate(approved: Option<&str>) -> Result<String, String> {
     let Some(lock) = UpdateLock::acquire() else {
         return Ok(already_running());
     };
+    crate::install::migrate_legacy_layout();
     sweep();
     // an older release left WinRust Disk in the real WizTree's folder (#410): move it to its own before anything else
     if wz_old_install() {

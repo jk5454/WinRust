@@ -8,6 +8,7 @@ use std::{
 mod channel;
 mod close;
 mod dev_prefs;
+mod legacy_move;
 mod notify;
 pub mod owned;
 mod paths;
@@ -34,6 +35,7 @@ pub use dev_prefs::{
     read_dev_progress, task_enabled_for_channel, unattended_signed_allowed, write_dev_progress,
     write_dev_progress_in, write_dev_progress_owned,
 };
+pub use legacy_move::move_component_dir;
 
 pub use notify::{
     DevLaunchPlan, DevNoticeAction, UpdateNotice, filter_stable_release,
