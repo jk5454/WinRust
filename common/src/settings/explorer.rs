@@ -207,6 +207,12 @@ fn explorer_is_configured_shell() -> bool {
     shell.is_none_or(|s| s.trim().is_empty() || s.to_ascii_lowercase().trim_matches('"').ends_with("explorer.exe"))
 }
 
+/// Public form of the logon-shell check for windows that must not keep Explorer from becoming the shell (a window of
+/// the system class `Shell_TrayWnd` created before Explorer is the shell does exactly that).
+pub fn explorer_is_logon_shell() -> bool {
+    explorer_is_configured_shell()
+}
+
 /// Explorer is the shell and its own taskbar is up.
 pub fn explorer_ready() -> bool {
     explorer_shell() && explorer_tray()

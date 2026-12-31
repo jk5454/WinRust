@@ -27,6 +27,9 @@ pub(crate) use order::TEST_SHOW_ALL;
 thread_local! {
     pub(super) static SH_MSG: Cell<u32> = const { Cell::new(0) }; // "SHELLHOOK": window events for the shell (we are the shell hook window without explorer)
     static NOTIFY: Cell<HWND> = const { Cell::new(null_mut()) }; // the host's "TrayNotifyWnd" child, as in Explorer's taskbar
+    static COMPAT: Cell<HWND> = const { Cell::new(null_mut()) }; // our "Shell_TrayWnd" compatibility window (tray messages, queries)
+    static COMPAT_NOTIFY: Cell<HWND> = const { Cell::new(null_mut()) }; // its "TrayNotifyWnd" child, for apps that look there
+    static COMPAT_RECT: Cell<Option<[i32; 4]>> = const { Cell::new(None) };
     static HOST_RECT: Cell<Option<[i32; 4]>> = const { Cell::new(None) };
     static NOTIFY_RECT: Cell<Option<[i32; 4]>> = const { Cell::new(None) };
     static NOTIFY_SPAN: Cell<Option<(i32, i32, i32, bool)>> = const { Cell::new(None) }; // (apps.0, clock.1, bar_len, vertical)
@@ -49,14 +52,21 @@ pub(crate) fn rect_changed(prev: Option<[i32; 4]>, cur: [i32; 4]) -> bool {
     prev != Some(cur)
 }
 
-/// Inbound messages allowed through UIPI on our elevated `Shell_TrayWnd` host (includes `NOTIFY_STATE = 0x4EF` for `SHQueryUserNotificationState`).
+/// Inbound messages allowed through UIPI on our elevated tray host windows (includes `NOTIFY_STATE = 0x4EF` for `SHQueryUserNotificationState`).
 pub(super) fn host_allowed_msgs(sh_msg: u32) -> [u32; 10] {
     [WM_COPYDATA, SET_OVERLAY, progress::SET_VALUE, progress::SET_STATE, THUMBBAR_ADD, THUMBBAR_UPDATE, THUMBBAR_SET_IMAGELIST, DESKTOP_SWIPE, sh_msg, proc::NOTIFY_STATE]
 }
 
-/// Our own Shell_TrayWnd (hidden, topmost, so apps find it before explorer's): apps register their tray icons here.
+/// Class of our own tray host window. Deliberately not a system class: a `Shell_TrayWnd` window created before
+/// Explorer is the shell keeps Explorer from becoming one (no desktop, no taskbar, broken UWP activation).
+pub(crate) const HOST_CLASS: &str = "WinRustTrayHost";
+/// The system taskbar class: only the compatibility window (`ensure_compat`) uses it, and only when safe.
+pub(crate) const SHELL_TRAY_CLASS: &str = "Shell_TrayWnd";
+
+/// Our own host window (hidden, topmost): apps reach it through the compatibility `Shell_TrayWnd` window, which runs
+/// the same window procedure.
 pub(super) unsafe fn create_host() {
-    let (hi, tc) = (GetModuleHandleW(null()), wide("Shell_TrayWnd"));
+    let (hi, tc) = (GetModuleHandleW(null()), wide(HOST_CLASS));
     RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(tray_proc), hInstance: hi, lpszClassName: tc.as_ptr(), ..zeroed() }); // again after explorer_gone: fails, the class stays
     let host = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE, tc.as_ptr(), null(), WS_POPUP, 0, 0, 0, 0, null_mut(), null_mut(), hi, null());
     HOST.set(host);
@@ -66,13 +76,80 @@ pub(super) unsafe fn create_host() {
     if !host.is_null() {
         reserve::start_if_requested();
     }
-    // The bar may run elevated while apps and explorer do not; UIPI would drop their messages (icon data and QUNS 0x4EF).
-    for m in host_allowed_msgs(SH_MSG.get()) {
-        if m != 0 { ChangeWindowMessageFilterEx(host, m, MSGFLT_ALLOW, null_mut()); }
-    }
-    // ITaskbarList::HrInit reads the task band from this property of the first Shell_TrayWnd, which is ours: without it
-    // HrInit failed (E_NOTIMPL) for every app while the bar ran. DeleteTab / AddTab then come here (tray_proc).
+    allow_host_messages(host);
+    // ITaskbarList::HrInit reads the task band from this property of the first Shell_TrayWnd: the compatibility window
+    // carries it (see ensure_compat). Without it HrInit failed (E_NOTIMPL) for every app while the bar ran.
     SetPropW(host, wide("TaskbandHWND").as_ptr(), host);
+    ensure_compat();
+}
+
+/// The bar may run elevated while apps and explorer do not; UIPI would drop their messages (icon data and QUNS 0x4EF).
+unsafe fn allow_host_messages(w: HWND) {
+    if w.is_null() {
+        return;
+    }
+    for m in host_allowed_msgs(SH_MSG.get()) {
+        if m != 0 { ChangeWindowMessageFilterEx(w, m, MSGFLT_ALLOW, null_mut()); }
+    }
+}
+
+/// Whether a window of the system class `Shell_TrayWnd` of ours may exist now: not while Explorer is the logon shell
+/// and is still on its way to becoming the shell, or it would find "the shell already runs" and never set up its desktop
+/// or taskbar. True once Explorer is the shell (or no Explorer is coming: rs-shell replaces it, or it was just ended).
+pub(crate) fn may_claim_shell_class() -> bool {
+    !winrust_common::settings::explorer_is_logon_shell() || winrust_common::settings::explorer_ready() || !winrust_common::settings::explorer_comes()
+}
+
+/// The compatibility window of class `Shell_TrayWnd`: apps find the tray by that class name (`Shell_NotifyIcon`,
+/// `Shell_NotifyIconGetRect`, `SHAppBarMessage`, `TaskbandHWND`). It runs the host's window procedure and exists only
+/// while [`may_claim_shell_class`] holds; `sync_host` creates it once Explorer has become the shell since.
+unsafe fn ensure_compat() {
+    if !COMPAT.get().is_null() || HOST.get().is_null() || !may_claim_shell_class() {
+        return;
+    }
+    let (hi, tc) = (GetModuleHandleW(null()), wide(SHELL_TRAY_CLASS));
+    RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(tray_proc), hInstance: hi, lpszClassName: tc.as_ptr(), ..zeroed() });
+    let compat = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE, tc.as_ptr(), null(), WS_POPUP, 0, 0, 0, 0, null_mut(), null_mut(), hi, null());
+    COMPAT.set(compat);
+    COMPAT_NOTIFY.set(null_mut());
+    COMPAT_RECT.set(None);
+    NOTIFY_RECT.set(None); // the next sync places it and makes its TrayNotifyWnd child
+    if compat.is_null() {
+        return;
+    }
+    allow_host_messages(compat);
+    // ITaskbarList::HrInit reads the task band from this property of the first Shell_TrayWnd: DeleteTab / AddTab then
+    // come to the host (tray_proc).
+    SetPropW(compat, wide("TaskbandHWND").as_ptr(), HOST.get());
+}
+
+/// Destroys both tray host windows (own-class host and the `Shell_TrayWnd` compatibility window). True when a host existed.
+unsafe fn destroy_host() -> bool {
+    let host = HOST.replace(null_mut());
+    HOST_HWND.store(0, Relaxed);
+    let compat = COMPAT.replace(null_mut());
+    COMPAT_NOTIFY.set(null_mut());
+    COMPAT_RECT.set(None);
+    if !compat.is_null() {
+        DestroyWindow(compat);
+    }
+    if !host.is_null() {
+        DestroyWindow(host); // and its TrayNotifyWnd child
+    }
+    NOTIFY.set(null_mut());
+    HOST_RECT.set(None);
+    NOTIFY_RECT.set(None);
+    !host.is_null()
+}
+
+/// Our compatibility `Shell_TrayWnd` window, null while Explorer must not see one of ours yet.
+pub(crate) fn compat_window() -> HWND {
+    COMPAT.get()
+}
+
+/// True for both of our tray host windows (the own-class host and its `Shell_TrayWnd` compatibility window).
+pub(crate) fn is_own_tray_window(w: HWND) -> bool {
+    !w.is_null() && (w == HOST.get() || w == COMPAT.get())
 }
 
 /// Posts EXPLORER_GONE to the bar when the process that owns explorer's taskbar `tray` ends (crash, killed, signed out).
@@ -108,15 +185,9 @@ pub(super) unsafe fn explorer_gone(bar: HWND) {
     }
     WATCHED.set(0);
     argus::release(bar);
-    let host = HOST.replace(null_mut());
-    HOST_HWND.store(0, Relaxed);
-    if host.is_null() {
+    if !destroy_host() {
         return;
     }
-    DestroyWindow(host); // and its TrayNotifyWnd child
-    NOTIFY.set(null_mut());
-    HOST_RECT.set(None);
-    NOTIFY_RECT.set(None);
     appbar::clear();
     if !winrust_common::settings::explorer_comes() {
         crate::startup::ensure_hide_minimized();
@@ -151,20 +222,13 @@ pub(super) unsafe fn host_back(bar: HWND) {
     announce();
 }
 
-/// Tears down our Shell_TrayWnd host while handing the shell back to Explorer (or on exit).
+/// Tears down our tray host windows while handing the shell back to Explorer (or on exit).
 pub(super) unsafe fn release_host(bar: HWND) {
     soda_music::release();
     argus::release(bar); // its original parent must still exist
     KillTimer(bar, HOST_TIMER);
     WATCHED.set(0);
-    let host = HOST.replace(null_mut());
-    HOST_HWND.store(0, Relaxed);
-    if !host.is_null() {
-        DestroyWindow(host);
-    }
-    NOTIFY.set(null_mut());
-    HOST_RECT.set(None);
-    NOTIFY_RECT.set(None);
+    destroy_host();
     appbar::clear();
 }
 
@@ -194,19 +258,27 @@ pub(crate) unsafe fn sync_host() {
     if host.is_null() {
         return; // gone while a new explorer starts (explorer_gone)
     }
+    ensure_compat(); // once Explorer is the shell, when it was the logon shell before
+    let compat = COMPAT.get();
+    let ours_on_top = |w: HWND| !w.is_null() && (w == host || w == compat);
     let (mut r, mut c) = (RECT::default(), RECT::default());
     if GetWindowRect(bar, &mut r) == 0 || GetClientRect(bar, &mut c) == 0 {
-        if host_needs_raise(EXPLORER_UP.load(Relaxed), FindWindowW(wide("Shell_TrayWnd").as_ptr(), null()) == host) {
+        if host_needs_raise(EXPLORER_UP.load(Relaxed), ours_on_top(FindWindowW(wide(SHELL_TRAY_CLASS).as_ptr(), null()))) {
             SetWindowPos(host, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         }
         return;
     }
     let bar_rc = [r.left, r.top, r.right, r.bottom];
-    let raise = host_needs_raise(EXPLORER_UP.load(Relaxed), FindWindowW(wide("Shell_TrayWnd").as_ptr(), null()) == host);
+    let raise = host_needs_raise(EXPLORER_UP.load(Relaxed), ours_on_top(FindWindowW(wide(SHELL_TRAY_CLASS).as_ptr(), null())));
     let moved = rect_changed(HOST_RECT.get(), bar_rc);
-    if raise || moved {
+    let compat_moved = !compat.is_null() && rect_changed(COMPAT_RECT.get(), bar_rc);
+    if raise || moved || compat_moved {
         let zflags = if raise { SWP_NOACTIVATE } else { SWP_NOZORDER | SWP_NOACTIVATE };
         SetWindowPos(host, HWND_TOPMOST, r.left, r.top, r.right - r.left, r.bottom - r.top, zflags);
+        if !compat.is_null() {
+            SetWindowPos(compat, HWND_TOPMOST, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOACTIVATE);
+            COMPAT_RECT.set(Some(bar_rc));
+        }
         HOST_RECT.set(Some(bar_rc));
     }
     if NOTIFY.get().is_null() {
@@ -233,6 +305,16 @@ pub(crate) unsafe fn sync_host() {
     let n_rc = [n.left, n.top, n.right, n.bottom];
     if rect_changed(NOTIFY_RECT.get(), n_rc) {
         SetWindowPos(NOTIFY.get(), null_mut(), n.left, n.top, n.right - n.left, n.bottom - n.top, SWP_NOZORDER | SWP_NOACTIVATE);
+        if !compat.is_null() {
+            if COMPAT_NOTIFY.get().is_null() {
+                let (hi, class) = (GetModuleHandleW(null()), wide("TrayNotifyWnd"));
+                RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(DefWindowProcW), hInstance: hi, lpszClassName: class.as_ptr(), ..zeroed() });
+                COMPAT_NOTIFY.set(CreateWindowExW(0, class.as_ptr(), null(), WS_CHILD, 0, 0, 0, 0, compat, null_mut(), hi, null()));
+            }
+            if !COMPAT_NOTIFY.get().is_null() {
+                SetWindowPos(COMPAT_NOTIFY.get(), null_mut(), n.left, n.top, n.right - n.left, n.bottom - n.top, SWP_NOZORDER | SWP_NOACTIVATE);
+            }
+        }
         NOTIFY_RECT.set(Some(n_rc));
     }
 }
@@ -240,7 +322,7 @@ pub(crate) unsafe fn sync_host() {
 /// First top-level window of the class that is not our own tray host (for `Shell_TrayWnd`, validated against `explorer.exe`).
 pub(crate) unsafe fn find_other(class: &str) -> HWND {
     let own = HOST_HWND.load(Relaxed) as HWND;
-    if class == "Shell_TrayWnd" {
+    if class == SHELL_TRAY_CLASS {
         return winrust_common::settings::find_shell_tray_wnd_excluding(own).hwnd();
     }
     let (c, mut h) = (wide(class), null_mut());

@@ -43,7 +43,7 @@ unsafe fn strip_under(home: HWND) -> Option<(HWND, HWND)> {
 /// The apps edge moves when the strip reserves space. Measuring from it would feed that
 /// movement back into Argus on each refresh. Only adjust the host Argus came from.
 pub(super) fn tray_start(apps: i32, sys: i32) -> i32 {
-    if ARGUS.get() != 0 && HOME.get() == HOST.get() as isize { sys } else { apps }
+    if ARGUS.get() != 0 && tray::is_own_tray_window(HOME.get() as HWND) { sys } else { apps }
 }
 
 // An icon retry would make the strip's control window tear down a working monitor.
@@ -75,7 +75,7 @@ pub(crate) unsafe fn poll(hwnd: HWND) {
         }
         return;
     }
-    let Some((m, home)) = strip_under(HOST.get()).or_else(|| strip_under(find_other("Shell_TrayWnd"))) else { return };
+    let Some((m, home)) = strip_under(HOST.get()).or_else(|| strip_under(tray::compat_window())).or_else(|| strip_under(find_other("Shell_TrayWnd"))) else { return };
     if GetParent(m) != home { return; }
     if SetParent(m, hwnd).is_null() {
         return; // elevation or a lost race: leave it alone, the next tick looks again

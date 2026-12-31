@@ -9,7 +9,7 @@ mod tray;
 pub const AUTOSTART_SUPPRESSED: &str = "WinRustSuppressed";
 
 pub use explorer::{
-    ensure_explorer_shell, explorer_comes, explorer_lent, explorer_ready, explorer_shell,
+    ensure_explorer_shell, explorer_comes, explorer_is_logon_shell, explorer_lent, explorer_ready, explorer_shell,
     mark_autostart_done, suppress_runtime_run, wait_for_explorer,
 };
 pub use tray::{ShellTray, find_shell_tray_wnd, find_shell_tray_wnd_excluding, find_shell_tray_wnds_excluding};
