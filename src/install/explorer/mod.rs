@@ -13,7 +13,7 @@ use dword_snapshot::{Dword, backup_and_set, restore, restore_once};
 use service_control::{change_start, current_state, ensure_state, is_stopped};
 
 pub(crate) fn rx_dir() -> PathBuf {
-    program_files().join("rust-explorer")
+    i18n::install::dir("rust-explorer")
 }
 
 // ---------- rust-explorer: file manager + Explorer replacement ----------

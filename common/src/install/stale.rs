@@ -178,8 +178,7 @@ pub fn restart_stale_component(
     std::thread::sleep(std::time::Duration::from_millis(250));
 
     if need_overlay && !run_task("rs-overlay") {
-        let pf = PathBuf::from(crate::launch::program_files_dir());
-        let sh = pf.join(r"rust-explorer\rs-shell.exe");
+        let sh = crate::install::dir("rust-explorer").join("rs-shell.exe");
         // Prefer starting rs-shell directly with the desktop user's normal token: `explorer.exe <shortcut>`
         // shows error -2147219195 when Explorer is replaced by WinRust.
         if !(sh.is_file() && crate::launch::executable_args(&sh, &["--overlay"])) {
@@ -192,8 +191,7 @@ pub fn restart_stale_component(
     }
     if need_rs_search && run_task_prefix("rs-search-") == 0 {
         use std::os::windows::process::CommandExt;
-        let pf = PathBuf::from(crate::launch::program_files_dir());
-        let rs = pf.join(r"rs-search\rs.exe");
+        let rs = crate::install::dir("rs-search").join("rs.exe");
         if rs.is_file() {
             let _ = std::process::Command::new(rs).arg("--install").creation_flags(0x0800_0000).status();
         }

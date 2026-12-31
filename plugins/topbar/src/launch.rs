@@ -5,27 +5,24 @@ use super::*;
 
 /// The junk remover (purge, installed on request): lists what it would delete and asks for YES in its own elevated console.
 pub(crate) fn purge_installed() -> bool {
-    std::env::var_os("ProgramFiles").is_some_and(|pf| PathBuf::from(pf).join(r"purge\purge.exe").is_file())
+    winrust_common::install::dir("purge").join("purge.exe").is_file()
 }
 
 pub(super) unsafe fn open_purge() {
-    if let Some(pf) = std::env::var_os("ProgramFiles") {
-        let exe = PathBuf::from(pf).join(r"purge\purge.exe");
-        ShellExecuteW(null_mut(), wide("runas").as_ptr(), wide(&exe.to_string_lossy()).as_ptr(), wide("--ask").as_ptr(), null(), SW_SHOWNORMAL);
-    }
+    let exe = winrust_common::install::dir("purge").join("purge.exe");
+    ShellExecuteW(null_mut(), wide("runas").as_ptr(), wide(&exe.to_string_lossy()).as_ptr(), wide("--ask").as_ptr(), null(), SW_SHOWNORMAL);
 }
 
 pub(super) unsafe fn open_cleaner() {
-    let Some(pf) = std::env::var_os("ProgramFiles") else { return };
-    let exe = PathBuf::from(pf).join(r"rtaskmgr\rs-du.exe");
+    let exe = winrust_common::install::dir("rtaskmgr").join("rs-du.exe");
     if exe.is_file() {
         ShellExecuteW(null_mut(), wide("runas").as_ptr(), wide(&exe.to_string_lossy()).as_ptr(), wide("C: --clean --ask").as_ptr(), null(), SW_SHOWNORMAL);
     }
 }
 
-/// Installed `rtaskmgr-win32.exe` path when present under Program Files.
+/// Installed `rtaskmgr-win32.exe` path when present under the WinRust root.
 pub(crate) fn taskmgr_exe() -> Option<PathBuf> {
-    let exe = PathBuf::from(winrust_common::launch::program_files_dir()).join(r"rtaskmgr\rtaskmgr-win32.exe");
+    let exe = winrust_common::install::dir("rtaskmgr").join("rtaskmgr-win32.exe");
     exe.is_file().then_some(exe)
 }
 
@@ -144,7 +141,7 @@ pub(super) unsafe fn start_menu(cx: i32) {
 }
 
 pub(crate) fn winrust_settings() -> Option<PathBuf> {
-    std::env::var_os("ProgramFiles").map(|p| PathBuf::from(p).join(r"rust-settings\rust-settings.exe")).filter(|p| p.is_file())
+    Some(winrust_common::install::dir("rust-settings").join("rust-settings.exe")).filter(|p| p.is_file())
 }
 /// Redirects "Bar settings" to WinRust Settings' Topbar page when installed; falls back to the built-in window.
 pub(crate) unsafe fn open_bar_settings() {

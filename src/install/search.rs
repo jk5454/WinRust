@@ -14,7 +14,7 @@ pub(crate) fn sh_key() -> String {
 }
 
 pub(crate) fn prog_dir() -> PathBuf {
-    program_files().join("rs-search")
+    i18n::install::dir("rs-search")
 }
 
 /// What this plugin changed in the system (journal.rs). An install by an older launcher is read from STATE: the Windows

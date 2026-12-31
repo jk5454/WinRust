@@ -96,7 +96,8 @@ mod tests {
         let base = std::env::temp_dir().join(format!("winrust-find-explorer-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let (own, pf) = (base.join("own"), base.join("pf"));
-        let (rx_dir, top_dir) = (pf.join("rust-explorer"), pf.join("topbar"));
+        let root = pf.join(winrust_common::install::ROOT_FOLDER);
+        let (rx_dir, top_dir) = (root.join("rust-explorer"), root.join("topbar"));
         std::fs::create_dir_all(&own).unwrap();
         std::fs::create_dir_all(&rx_dir).unwrap();
         std::fs::create_dir_all(&top_dir).unwrap();

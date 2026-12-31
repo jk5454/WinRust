@@ -1,4 +1,4 @@
-//! rtaskmgr-win32: replaces Task Manager through an IFEO Debugger; ships rs-du (disk cleaner) and debloat (optional Speed page actions, not run automatically) next to it.
+//! rtaskmgr-win32: replaces Task Manager through an IFEO Debugger; shares rs-du (disk cleaner) and debloat (optional Speed page actions, not run automatically) with the other components.
 use crate::*;
 
 pub(crate) const TM_KEY: &str = r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\taskmgr.exe";
@@ -12,13 +12,13 @@ pub(crate) fn tm_installed() -> bool {
 }
 
 pub(crate) fn tm_dir() -> PathBuf {
-    program_files().join("rtaskmgr")
+    i18n::install::dir("rtaskmgr")
 }
 
 pub(crate) fn tm_leftovers() -> bool {
     let dir = tm_dir();
     let owned_left = super::owned::plain_dir(&dir) == Ok(true)
-        && ["rtaskmgr-win32.exe", "debloat.exe"].iter().any(|n| !crate::update::target_files(&dir.join(n)).is_empty());
+        && ["rtaskmgr-win32.exe"].iter().any(|n| !crate::update::target_files(&dir.join(n)).is_empty());
     owned_left
         || i18n::reg::exists(TM_STATE, None)
         || crate::task::launches("rtaskmgr", &dir.join("rtaskmgr-win32.exe"))
@@ -59,7 +59,7 @@ pub(crate) fn tm_install() -> Result<(), String> {
         fs::create_dir_all(tm_dir()).map_err(|e| e.to_string())?;
         put(&d.join("Task manager.exe"), &dst)?;
         put(&d.join("rs-du.exe"), &tm_dir().join("rs-du.exe"))?;
-        put(&d.join("debloat.exe"), &tm_dir().join("debloat.exe"))?; // the Speed page's optional groups (updaters, Defender, NTFS, hosts)
+        db_ensure_exe()?; // the shared helper in WinRust\debloat, used by the Speed page's optional groups (updaters, Defender, NTFS, hosts)
         // the search (and the bar's Start panel) lists Start Menu shortcuts only, so without one the task manager is invisible to them
         soft(tr!("installer.start_menu_shortcut_was_not_created_sear"), shortcut(&start_lnk("Task manager"), &dst, ""));
         // elevated start without a UAC prompt (the exe re-launches itself through this task), so it can end protected processes
@@ -69,7 +69,7 @@ pub(crate) fn tm_install() -> Result<(), String> {
 }
 
 pub(crate) fn tm_uninstall() -> Result<(), String> {
-    // first what the Speed page switched on (profile, shell blocks, debloat groups): it needs the exe and debloat.exe next to it.
+    // first what the Speed page switched on (profile, shell blocks, debloat groups): it needs the exe and the shared debloat helper.
     // On failure everything stays, so uninstalling again retries.
     let exe = tm_dir().join("rtaskmgr-win32.exe");
     if exe.is_file() {
@@ -88,15 +88,13 @@ pub(crate) fn tm_uninstall() -> Result<(), String> {
     let _ = crate::task::stop("rtaskmgr");
     let _ = crate::task::delete("rtaskmgr");
     let dir = tm_dir();
-    let debloat = dir.join("debloat.exe");
     i18n::proc::kill_exe(&exe);
-    i18n::proc::kill_exe(&debloat);
     let mut files = Vec::new();
     if super::owned::plain_dir(&dir)? {
-        files.extend(crate::update::target_files(&debloat));
         files.extend(crate::update::target_files(&exe));
     }
     let removed = super::owned::remove(&dir, &files);
+    db_release_if_unused(false);
     cleaner_release(bar_dir().join("topbar.exe").is_file());
     removed
 }

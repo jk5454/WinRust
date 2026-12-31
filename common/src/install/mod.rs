@@ -8,6 +8,7 @@ use std::{
 mod channel;
 mod close;
 mod dev_prefs;
+mod legacy_move;
 mod notify;
 pub mod owned;
 mod paths;
@@ -34,13 +35,14 @@ pub use dev_prefs::{
     read_dev_progress, task_enabled_for_channel, unattended_signed_allowed, write_dev_progress,
     write_dev_progress_in, write_dev_progress_owned,
 };
+pub use legacy_move::move_component_dir;
 
 pub use notify::{
     DevLaunchPlan, DevNoticeAction, UpdateNotice, filter_stable_release,
     filter_stable_release_for, format_notice_uri, format_updater_args, parse_dev_uri,
     parse_notify_id, resolve_dev_action, stable_release_offered,
 };
-pub use paths::{component_exe_paths, update_target_for_backup};
+pub use paths::{ROOT_FOLDER, component_exe_paths, dir, legacy_dir, update_target_for_backup};
 pub use stale::{
     CompState, component_statuses, is_running_stale, matches_exe_or_old,
     read_last_install_log_autoupdate, restart_all_stale_components, restart_stale_component, restart_stale_topbar,
@@ -78,11 +80,9 @@ pub fn updater_exe() -> PathBuf {
     home().join("WinRust Updater.exe")
 }
 
-/// `%ProgramFiles%\rust-settings\rust-settings.exe`.
+/// `%ProgramFiles%\WinRust\rust-settings\rust-settings.exe`.
 pub fn settings_exe() -> PathBuf {
-    PathBuf::from(crate::launch::program_files_dir())
-        .join("rust-settings")
-        .join("rust-settings.exe")
+    dir("rust-settings").join("rust-settings.exe")
 }
 
 /// True when WinRust Settings is installed (in which case Settings handles updates and standalone Updater is removed).
@@ -206,22 +206,22 @@ pub fn component_label(id: &str) -> &'static str {
 }
 
 /// Returns `(id, localized label)` for every WinRust component currently installed under `pf` (`%ProgramFiles%`).
-/// Paths must match `src/install/*.rs` (`bar_dir`, `rx_dir`, `files_dir`/`FILES_EXE`, `prog_dir`, `tm_dir`,
-/// `st_dir`, `ks_dir`, `pv_dir`, `wz_dir`, `wt_dir`, `db_dir`, `pu_dir`).
+/// All components live below the unified `WinRust` root; the checks match `src/install/*.rs` (`bar_dir`, `rx_dir`,
+/// `files_dir`/`FILES_EXE`, `prog_dir`, `tm_dir`, `st_dir`, `ks_dir`, `pv_dir`, `wz_dir`, `wt_dir`, `db_dir`, `pu_dir`).
 pub fn installed_components_in(pf: &Path) -> Vec<(&'static str, &'static str)> {
     let checks: &[(&str, &str)] = &[
-        ("topbar", r"topbar\topbar.exe"),
-        ("rust-explorer", r"rust-explorer\rust-explorer.exe"),
-        ("rust-explorer-app", r"winrust-files\rs-files.exe"),
-        ("rust-search", r"rs-search\rs.exe"),
-        ("rtaskmgr-win32", r"rtaskmgr\rtaskmgr-win32.exe"),
-        ("rust-settings", r"rust-settings\rust-settings.exe"),
-        ("rust-shortcuts", r"rust-shortcuts\rust-shortcuts.exe"),
-        ("photoview", r"photoview\photoview.exe"),
-        ("wiztree", r"winrust-disk\wiztree.exe"),
-        ("wintools", r"wintools\wintools.exe"),
-        ("debloat", r"debloat\debloat.exe"),
-        ("purge", r"purge\purge.exe"),
+        ("topbar", r"WinRust\topbar\topbar.exe"),
+        ("rust-explorer", r"WinRust\rust-explorer\rust-explorer.exe"),
+        ("rust-explorer-app", r"WinRust\winrust-files\rs-files.exe"),
+        ("rust-search", r"WinRust\rs-search\rs.exe"),
+        ("rtaskmgr-win32", r"WinRust\rtaskmgr\rtaskmgr-win32.exe"),
+        ("rust-settings", r"WinRust\rust-settings\rust-settings.exe"),
+        ("rust-shortcuts", r"WinRust\rust-shortcuts\rust-shortcuts.exe"),
+        ("photoview", r"WinRust\photoview\photoview.exe"),
+        ("wiztree", r"WinRust\winrust-disk\wiztree.exe"),
+        ("wintools", r"WinRust\wintools\wintools.exe"),
+        ("debloat", r"WinRust\debloat\debloat.exe"),
+        ("purge", r"WinRust\purge\purge.exe"),
     ];
     checks
         .iter()
@@ -277,12 +277,12 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("winrust-components-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         for rel in [
-            r"rs-search\rs.exe",
-            r"rtaskmgr\rtaskmgr-win32.exe",
-            r"winrust-disk\wiztree.exe",
-            r"winrust-files\rs-files.exe",
-            r"wintools\wintools.exe",
-            r"debloat\debloat.exe",
+            r"WinRust\rs-search\rs.exe",
+            r"WinRust\rtaskmgr\rtaskmgr-win32.exe",
+            r"WinRust\winrust-disk\wiztree.exe",
+            r"WinRust\winrust-files\rs-files.exe",
+            r"WinRust\wintools\wintools.exe",
+            r"WinRust\debloat\debloat.exe",
         ] {
             let p = dir.join(rel);
             fs::create_dir_all(p.parent().unwrap()).unwrap();

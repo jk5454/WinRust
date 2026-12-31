@@ -3,21 +3,23 @@ use super::*;
 /// Where a released file lives once installed (debloat.exe in two places). Names are the ones in payload.txt.
 /// Not view-bar-spotify.exe: it lives in the user's profile (`update_widget`).
 pub(super) fn targets(name: &str) -> Vec<PathBuf> {
-    let pf = program_files();
     match name {
         "WinRust.exe" => vec![self_exe()],
         "winrust-dev-dl.exe" => vec![i18n::install::dev_dl_exe()],
         "rs.exe" | "rs-launcher.exe" => vec![prog_dir().join(name)],
         "Task manager.exe" => vec![tm_dir().join("rtaskmgr-win32.exe")],
         "rs-du.exe" => vec![tm_dir().join(name)],
-        "debloat.exe" => vec![tm_dir().join(name), db_dir().join(name)],
+        "debloat.exe" => vec![db_dir().join(name)],
         "topbar.exe" | "reshell.exe" | "oxid-settings.exe" | "rusty-lyrics.exe" => vec![bar_dir().join(name)],
         "rust-explorer.exe" => vec![rx_dir().join(name), files_dir().join(FILES_EXE)],
         "rs-shell.exe" => vec![rx_dir().join(name)],
         "rs-wallpaper.exe" => vec![st_dir().join(name)],
         "wintools.exe" => vec![wt_dir().join(name)],
         "wiztree.exe" => vec![wz_dir().join(name)], // never Program Files\wiztree: that path is also the real WizTree.exe (#410)
-        "photoview.exe" | "rust-settings.exe" | "rust-shortcuts.exe" | "purge.exe" => vec![pf.join(name.trim_end_matches(".exe")).join(name)],
+        "photoview.exe" => vec![pv_dir().join(name)],
+        "rust-settings.exe" => vec![st_dir().join(name)],
+        "rust-shortcuts.exe" => vec![ks_dir().join(name)],
+        "purge.exe" => vec![pu_dir().join(name)],
         _ => vec![],
     }
 }
@@ -27,7 +29,7 @@ pub(super) fn targets(name: &str) -> Vec<PathBuf> {
 pub(super) fn plugin_files(plugin: &str) -> Vec<(&'static str, PathBuf)> {
     match plugin {
         "rust-search" => vec![("rs.exe", prog_dir().join("rs.exe")), ("rs-launcher.exe", prog_dir().join("rs-launcher.exe"))],
-        "rtaskmgr-win32" => vec![("Task manager.exe", tm_dir().join("rtaskmgr-win32.exe")), ("rs-du.exe", tm_dir().join("rs-du.exe")), ("debloat.exe", tm_dir().join("debloat.exe"))],
+        "rtaskmgr-win32" => vec![("Task manager.exe", tm_dir().join("rtaskmgr-win32.exe")), ("rs-du.exe", tm_dir().join("rs-du.exe"))],
         "topbar" => {
             let mut v = vec![("topbar.exe", bar_dir().join("topbar.exe")), ("reshell.exe", bar_dir().join("reshell.exe")), ("oxid-settings.exe", bar_dir().join("oxid-settings.exe")), ("rusty-lyrics.exe", bar_dir().join("rusty-lyrics.exe")), ("rs-du.exe", tm_dir().join("rs-du.exe"))];
             v.extend(crate::install::vbs_exe().map(|p| ("view-bar-spotify.exe", p)));
