@@ -3,6 +3,7 @@
 
 use super::*;
 mod photo_order;
+pub(crate) mod owner;
 
 /// Our own tools installed by the launcher (photoview): the exe in Program Files, None when not installed.
 pub(super) fn tool(name: &str) -> Option<PathBuf> {
@@ -129,6 +130,7 @@ pub(super) fn new_entry_with(dir: &PathBuf, base: &str, folder: bool, mut fill: 
         };
         match made {
             Ok(()) => {
+                owner::to_current_user(&path); // an elevated window leaves it owned by Administrators
                 record_created(&path, folder);
                 return Ok(Some(name));
             }
@@ -136,7 +138,7 @@ pub(super) fn new_entry_with(dir: &PathBuf, base: &str, folder: bool, mut fill: 
             Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
                 if fs::symlink_metadata(&path).is_ok() { last = (name, Some(e)); continue; } // taken: the shell would offer to replace it
                 return match as_admin::create(&path, folder, &mut fill) {
-                    Ok(true) => { record_created(&path, folder); Ok(Some(name)) }
+                    Ok(true) => { owner::to_current_user(&path); record_created(&path, folder); Ok(Some(name)) }
                     Ok(false) => Ok(None),
                     Err(_) => Err(creation_error(dir, &name, &e)),
                 };

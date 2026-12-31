@@ -92,6 +92,7 @@ fn save(dir: &Path, base: &str, ext: &str, bytes: &[u8]) -> io::Result<String> {
                     let _ = fs::remove_file(path);
                     return Err(e);
                 }
+                crate::actions::owner::to_current_user(&path);
                 return Ok(name);
             }
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
