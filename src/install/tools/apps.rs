@@ -123,6 +123,38 @@ pub(crate) fn pv_uninstall() -> Result<(), String> {
 }
 
 /// Installing = applying: debloat.exe --apply writes an undo file first, uninstalling plays it back.
+/// The exe lives once, in `WinRust\debloat`; rtaskmgr's Speed page uses the same file as a helper.
+pub(crate) fn db_applied() -> bool {
+    program_data().join(r"winrust-debloat\undo.txt").is_file()
+}
+
+/// Puts the shared debloat.exe in place without applying anything (rtaskmgr's Speed page needs the exe too).
+pub(crate) fn db_ensure_exe() -> Result<(), String> {
+    with_payload(&["debloat.exe"], |d| {
+        let dir = db_dir();
+        fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        put(&d.join("debloat.exe"), &dir.join("debloat.exe"))
+    })
+}
+
+/// Removes the shared debloat.exe when neither the debloat plugin is applied nor rtaskmgr is installed.
+pub(crate) fn db_release_if_unused(rtaskmgr_installed: bool) {
+    if rtaskmgr_installed || db_applied() {
+        return;
+    }
+    let exe = db_dir().join("debloat.exe");
+    if !exe.is_file() {
+        return;
+    }
+    i18n::proc::kill_exe(&exe);
+    if owned::plain_dir(&db_dir()) == Ok(true) {
+        for f in crate::update::target_files(&exe) {
+            soft("debloat.exe", owned::remove_file(&f));
+        }
+        let _ = fs::remove_dir(db_dir()); // only when nothing else is left in it
+    }
+}
+
 pub(crate) fn db_install() -> Result<(), String> {
     tool_install("debloat.exe", &db_dir(), None)?;
     out(&db_dir().join("debloat.exe").display().to_string(), &["--apply"]).map(|_| ())
@@ -132,6 +164,9 @@ pub(crate) fn db_uninstall() -> Result<(), String> {
     let exe = db_dir().join("debloat.exe");
     if exe.is_file() {
         out(&exe.display().to_string(), &["--undo"])?; // on failure the exe and the undo file stay, so it can be repeated
+    }
+    if tm_dir().join("rtaskmgr-win32.exe").is_file() {
+        return Ok(()); // the Speed page still needs the shared helper exe
     }
     tool_remove("debloat")
 }
