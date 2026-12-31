@@ -3,7 +3,7 @@ use super::lyrics;
 use crate::*;
 
 pub(crate) fn bar_dir() -> PathBuf {
-    program_files().join("topbar")
+    i18n::install::dir("topbar")
 }
 
 /// The View Bar Spotify widget lives in the signed-in user's profile, so its settings.ini is writable even though the installer

@@ -12,7 +12,7 @@ pub(crate) fn tm_installed() -> bool {
 }
 
 pub(crate) fn tm_dir() -> PathBuf {
-    program_files().join("rtaskmgr")
+    i18n::install::dir("rtaskmgr")
 }
 
 pub(crate) fn tm_leftovers() -> bool {

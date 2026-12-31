@@ -8,7 +8,7 @@ use winrust_common::wintools::{SELECTION_FILE, WtSelection, WtTool};
 static WT_TARGET: AtomicU16 = AtomicU16::new(u16::MAX);
 
 pub(crate) fn wt_dir() -> PathBuf {
-    program_files().join("wintools")
+    i18n::install::dir("wintools")
 }
 
 pub(crate) fn wt_selection_file() -> PathBuf {

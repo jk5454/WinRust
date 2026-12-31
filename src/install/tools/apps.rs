@@ -47,7 +47,7 @@ pub(crate) fn ks_uninstall() -> Result<(), String> {
 /// rust-explorer as a plain file manager next to the Windows taskbar (#196): nothing replaced, no topbar needed.
 /// The copy has its own name: installing or removing it must not end the rust-explorer that is the shell.
 pub(crate) fn files_dir() -> PathBuf {
-    program_files().join("winrust-files")
+    i18n::install::dir("winrust-files")
 }
 
 pub(crate) const FILES_EXE: &str = "rs-files.exe";

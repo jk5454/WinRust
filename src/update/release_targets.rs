@@ -3,7 +3,6 @@ use super::*;
 /// Where a released file lives once installed (debloat.exe in two places). Names are the ones in payload.txt.
 /// Not view-bar-spotify.exe: it lives in the user's profile (`update_widget`).
 pub(super) fn targets(name: &str) -> Vec<PathBuf> {
-    let pf = program_files();
     match name {
         "WinRust.exe" => vec![self_exe()],
         "winrust-dev-dl.exe" => vec![i18n::install::dev_dl_exe()],
@@ -17,7 +16,10 @@ pub(super) fn targets(name: &str) -> Vec<PathBuf> {
         "rs-wallpaper.exe" => vec![st_dir().join(name)],
         "wintools.exe" => vec![wt_dir().join(name)],
         "wiztree.exe" => vec![wz_dir().join(name)], // never Program Files\wiztree: that path is also the real WizTree.exe (#410)
-        "photoview.exe" | "rust-settings.exe" | "rust-shortcuts.exe" | "purge.exe" => vec![pf.join(name.trim_end_matches(".exe")).join(name)],
+        "photoview.exe" => vec![pv_dir().join(name)],
+        "rust-settings.exe" => vec![st_dir().join(name)],
+        "rust-shortcuts.exe" => vec![ks_dir().join(name)],
+        "purge.exe" => vec![pu_dir().join(name)],
         _ => vec![],
     }
 }

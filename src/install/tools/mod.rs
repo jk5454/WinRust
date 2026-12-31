@@ -16,12 +16,12 @@ pub(crate) use wintools::{
 /// WinRust Disk's own folder. It used to be Program Files\wiztree, which on a case-blind file system is the folder of the
 /// real WizTree: installing overwrote its WizTree.exe, the updater kept doing so, and removing deleted the folder (#410).
 pub(crate) fn wz_dir() -> PathBuf {
-    program_files().join("winrust-disk")
+    i18n::install::dir("winrust-disk")
 }
 
 /// Where v0.8.1 and older put WinRust Disk.
 fn wz_old() -> PathBuf {
-    program_files().join(r"wiztree\wiztree.exe")
+    i18n::install::legacy_dir("wiztree").join("wiztree.exe")
 }
 
 /// Our wiztree.exe, not the real WizTree.exe that may share its path: ours carries the WinRust name in its texts.
@@ -54,23 +54,23 @@ pub(super) fn wz_drop_old() -> Result<(), String> {
 }
 
 pub(crate) fn pv_dir() -> PathBuf {
-    program_files().join("photoview")
+    i18n::install::dir("photoview")
 }
 
 pub(crate) fn st_dir() -> PathBuf {
-    program_files().join("rust-settings")
+    i18n::install::dir("rust-settings")
 }
 
 pub(crate) fn ks_dir() -> PathBuf {
-    program_files().join("rust-shortcuts")
+    i18n::install::dir("rust-shortcuts")
 }
 
 pub(crate) fn pu_dir() -> PathBuf {
-    program_files().join("purge")
+    i18n::install::dir("purge")
 }
 
 pub(crate) fn db_dir() -> PathBuf {
-    program_files().join("debloat")
+    i18n::install::dir("debloat")
 }
 
 /// Copies `exe` out of the payload into `dir` (an update: the running copy is killed first) and adds the Start Menu shortcut `lnk`.
