@@ -129,11 +129,18 @@ pub(crate) fn db_applied() -> bool {
 }
 
 /// Puts the shared debloat.exe in place without applying anything (rtaskmgr's Speed page needs the exe too).
+/// An identical copy is left untouched: a running Speed-page action keeps its exe and a concurrent install never has
+/// to overwrite a file in use. A different build ends a running helper first, as `tool_install` does.
 pub(crate) fn db_ensure_exe() -> Result<(), String> {
     with_payload(&["debloat.exe"], |d| {
         let dir = db_dir();
         fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        put(&d.join("debloat.exe"), &dir.join("debloat.exe"))
+        let (src, dst) = (d.join("debloat.exe"), dir.join("debloat.exe"));
+        if fs::read(&dst).ok().as_deref() == fs::read(&src).ok().as_deref() {
+            return Ok(());
+        }
+        i18n::proc::kill_exe(&dst);
+        put(&src, &dst)
     })
 }
 
