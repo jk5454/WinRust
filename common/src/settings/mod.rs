@@ -274,20 +274,13 @@ mod tests {
     }
 
     #[test]
-    fn wait_for_explorer_honors_native_desktop_override() {
+    fn wait_for_explorer_waits_only_while_explorer_is_the_logon_shell() {
         // Explorer is already up -> never wait.
-        assert!(!should_wait_for_explorer(true, false, false, true));
-        assert!(!should_wait_for_explorer(true, true, true, true));
-        // Explorer is not the configured Winlogon shell -> never wait.
-        assert!(!should_wait_for_explorer(false, false, false, false));
-        assert!(!should_wait_for_explorer(false, true, true, false));
-        // Explorer stays the shell (ReplaceExplorer off) -> wait.
-        assert!(should_wait_for_explorer(false, false, false, true));
-        assert!(should_wait_for_explorer(false, false, true, true));
-        // Explorer is being replaced (ReplaceExplorer on, NativeDesktop off) -> do not wait.
-        assert!(!should_wait_for_explorer(false, true, false, true));
-        // NativeDesktop = 1 overrides ReplaceExplorer = 1 -> must wait so topbar/rs-shell do not race Explorer.
-        assert!(should_wait_for_explorer(false, true, true, true));
+        assert!(!should_wait_for_explorer(true, true));
+        // Explorer is not the configured Winlogon shell (rs-shell started as the shell) -> never wait.
+        assert!(!should_wait_for_explorer(false, false));
+        // Explorer is the logon shell (ReplaceExplorer off, or on with the rs-shell --overlay fallback) -> wait.
+        assert!(should_wait_for_explorer(false, true));
     }
 
     #[test]
