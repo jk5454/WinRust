@@ -13,6 +13,9 @@ pub(crate) const ACT_NOT_FOUND: isize = 1;
 pub(crate) const ACT_BLOCKED: isize = 2;
 pub(crate) const ACT_LAUNCH_FAILED: isize = 3;
 
+/// A Store app may take a few seconds to show its first window (Windows Security takes about one second here).
+const PACKAGED_WAIT_MS: u64 = 3000;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum MatchTier { UniqueStem = 1, RegisteredExe = 2, ExactAumid = 3 }
 
@@ -71,6 +74,23 @@ pub(crate) fn should_try_launch(has_any_window: bool, has_tray_match: bool) -> b
 
 #[derive(Clone)]
 struct TraySnap { hwnd: usize, uid: u32, cb: u32, ver: u32, pid: u32, key: String, tip: String }
+
+/// Some toasts (Windows Security: `Windows.Defender.SecurityCenter`) name no package at all. The shell's Apps folder
+/// lists the same app under its display name with the real `family!app` id that activates it.
+pub(crate) fn resolve_packaged_in(entries: &[(String, String)], aumid: &str, app: &str) -> Option<String> {
+    let a = aumid.trim();
+    if crate::packaged(a) { return Some(a.to_owned()); }
+    let name = app.trim();
+    if name.is_empty() { return None; }
+    let mut hits = entries.iter().filter(|(n, id)| n.trim().eq_ignore_ascii_case(name) && crate::packaged(id));
+    let (_, id) = hits.next()?;
+    hits.next().is_none().then(|| id.trim().to_owned())
+}
+
+fn resolve_packaged(aumid: &str, app: &str) -> Option<String> {
+    if crate::packaged(aumid.trim()) { return Some(aumid.trim().to_owned()); }
+    resolve_packaged_in(&crate::fly::apps_folder(), aumid, app)
+}
 
 fn find_reg_exes(aumid: &str) -> Vec<String> {
     let (mut out, a) = (Vec::new(), aumid.trim());
@@ -209,6 +229,8 @@ pub(crate) fn activate_sync(notif_id: u32) -> bool {
 }
 
 fn run_activation(trays: &[TraySnap], aumid: &str, app: &str) -> isize {
+    let resolved = resolve_packaged(aumid, app);
+    let aumid = resolved.as_deref().unwrap_or(aumid);
     unsafe {
         let _com = com_guard(windows::Win32::System::Com::COINIT_APARTMENTTHREADED);
         let reg_exes = find_reg_exes(aumid);
@@ -228,7 +250,7 @@ fn run_activation(trays: &[TraySnap], aumid: &str, app: &str) -> isize {
         if should_try_launch(best.is_some(), tray_match.is_some()) {
             if crate::packaged(aumid) {
                 if !crate::activate_app(aumid) { return ACT_LAUNCH_FAILED; }
-                return if wait_foreground(aumid, app, &reg_exes, 800) { ACT_OK } else { ACT_BLOCKED };
+                return if wait_foreground(aumid, app, &reg_exes, PACKAGED_WAIT_MS) { ACT_OK } else { ACT_BLOCKED };
             }
             if let Some((lnk, _)) = find_start_lnk(aumid) {
                 crate::open(&wide(&lnk.to_string_lossy()));
@@ -251,6 +273,19 @@ mod tests {
     use super::*;
     fn cand(hwnd: isize, aumid: &str, exe: &str, cls: &str, vis: bool, iconic: bool, z: usize) -> WinCand {
         WinCand { hwnd, pid: hwnd as u32, aumid: aumid.into(), exe: exe.into(), cls: cls.into(), visible: vis, iconic, app_style: true, w: 1200, h: 800, z_order: z }
+    }
+
+    #[test]
+    fn legacy_toast_id_resolves_to_the_packaged_app_with_its_display_name() {
+        let entries = vec![
+            ("Windows Security".to_string(), "Microsoft.SecHealthUI_8wekyb3d8bbwe!SecHealthUI".to_string()),
+            ("Notepad".to_string(), "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App".to_string()),
+        ];
+        assert_eq!(resolve_packaged_in(&entries, "Windows.Defender.SecurityCenter", "Windows Security").as_deref(), Some("Microsoft.SecHealthUI_8wekyb3d8bbwe!SecHealthUI"));
+        assert_eq!(resolve_packaged_in(&entries, "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App", "Notepad").as_deref(), Some("Microsoft.WindowsNotepad_8wekyb3d8bbwe!App"));
+        assert_eq!(resolve_packaged_in(&entries, "Legacy.Id", "Missing App"), None);
+        let dup = vec![("Same".to_string(), "A_8wekyb3d8bbwe!App".to_string()), ("Same".to_string(), "B_8wekyb3d8bbwe!App".to_string())];
+        assert_eq!(resolve_packaged_in(&dup, "Legacy.Id", "Same"), None);
     }
 
     #[test]
