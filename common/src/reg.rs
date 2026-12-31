@@ -94,9 +94,33 @@ pub fn create_key(path: &str) -> Result<(), u32> {
     if rc == 0 { unsafe { RegCloseKey(k) }; Ok(()) } else { Err(rc) }
 }
 
+/// Keys that hold Windows' own runtime registration (UWP activation classes, AppModel, Appx): removing one of them
+/// breaks every UWP activation on the next sign-in (`0x80040900`) without any error at the time of deletion.
+/// Case-insensitive; true for the key itself and every key below it. Accepts `HKCU\\`, `HKU\\<sid>\\` and the long root names.
+pub fn is_protected_key(path: &str) -> bool {
+    let k = path.trim_end_matches('\\').replace('/', "\\").to_ascii_lowercase();
+    let rest = ["hkcu\\", "hkey_current_user\\", "hklm\\", "hkey_local_machine\\"].iter().find_map(|r| k.strip_prefix(r)).unwrap_or(&k);
+    // a per-user hive written directly: HKU\<sid>\Software\...
+    let rest = match rest.strip_prefix("hku\\").or_else(|| rest.strip_prefix("hkey_users\\")) {
+        Some(after) => after.split_once('\\').map_or(after, |(_, r)| r),
+        None => rest,
+    };
+    const PROTECTED: &[&str] = &[
+        r"software\classes\activatableclasses",
+        r"software\classes\appx",
+        r"software\microsoft\windows\currentversion\appmodel",
+        r"software\microsoft\windows\currentversion\appx",
+    ];
+    PROTECTED.iter().any(|p| rest == *p || rest.starts_with(&format!("{p}\\")))
+}
+
 /// Deletes a registry key and all of its subkeys/values natively (`Ok(())` if already missing).
+/// Refuses keys of Windows' own runtime ([`is_protected_key`]) with `ERROR_ACCESS_DENIED`.
 pub fn delete_tree(path: &str) -> Result<(), u32> {
-    use windows_sys::Win32::{Foundation::{ERROR_FILE_NOT_FOUND, ERROR_INVALID_PARAMETER, ERROR_PATH_NOT_FOUND}, System::Registry::RegDeleteTreeW};
+    use windows_sys::Win32::{Foundation::{ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, ERROR_INVALID_PARAMETER, ERROR_PATH_NOT_FOUND}, System::Registry::RegDeleteTreeW};
+    if is_protected_key(path) {
+        return Err(ERROR_ACCESS_DENIED);
+    }
     let Some((root, sub)) = split(path) else { return Err(ERROR_INVALID_PARAMETER) };
     match unsafe { RegDeleteTreeW(root, sub.as_ptr()) } {
         0 | ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND => Ok(()),
@@ -387,6 +411,14 @@ mod tests {
         assert_eq!(delete_tree(k), Ok(()));
         assert!(!exists(k, None));
         assert_eq!(delete_tree(k), Ok(()), "deleting an already missing tree succeeds");
+        // runtime keys are never deleted, whatever the case or root spelling
+        for p in [r"HKCU\Software\Classes\ActivatableClasses", r"HKCU\SOFTWARE\Classes\ActivatableClasses\Package\X_y", r"HKU\S-1-5-21-1\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository", r"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\AppModel"] {
+            assert!(is_protected_key(p), "{p}");
+            assert_eq!(delete_tree(p), Err(windows_sys::Win32::Foundation::ERROR_ACCESS_DENIED), "{p}");
+        }
+        for p in [r"HKCU\Software\WinRust", r"HKCU\Software\Classes\ActivatableClassesBackup", r"HKCU\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager", r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\AppPaths"] {
+            assert!(!is_protected_key(p), "{p}");
+        }
     }
 
     #[test]
