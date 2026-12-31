@@ -214,6 +214,42 @@ pub(super) fn as_session_user_wait(cmdline: &str, cwd: Option<&Path>, wait_ms: O
                 if elevation == Some(true) && super::job::start_outside(pid, cmdline, true, cwd, true) {
                     return true;
                 }
+                if elevation != Some(true) {
+                    continue;
+                }
+                // The donor sits in a job (Windows puts sihost/explorer there on some builds): parent-process spawn is
+                // refused above, so start under a duplicate of the elevated donor token instead of dropping to
+                // runas_basic, a restricted token without admin write rights (Program Files, HKLM, ProgramData fail).
+                let mut p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | READ_CONTROL, 0, pid);
+                if p.is_null() {
+                    p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+                }
+                if p.is_null() {
+                    continue;
+                }
+                let mut tok: HANDLE = std::ptr::null_mut();
+                if OpenProcessToken(p, TOKEN_DUPLICATE | TOKEN_QUERY | TOKEN_ASSIGN_PRIMARY, &mut tok) == 0 {
+                    CloseHandle(p);
+                    continue;
+                }
+                let mut prim: HANDLE = std::ptr::null_mut();
+                let started = if DuplicateTokenEx(tok, MAXIMUM_ALLOWED, std::ptr::null(), SecurityImpersonation, TokenPrimary, &mut prim) == 0 {
+                    None
+                } else {
+                    let s = spawn_with_token(p, prim, cmdline, explicit_dir.as_deref());
+                    CloseHandle(prim);
+                    s
+                };
+                CloseHandle(tok);
+                CloseHandle(p);
+                if let Some(pi) = started {
+                    if let Some(ms) = wait_ms {
+                        WaitForSingleObject(pi.hProcess, ms);
+                    }
+                    CloseHandle(pi.hProcess);
+                    CloseHandle(pi.hThread);
+                    return true;
+                }
                 continue;
             }
             if elevation != Some(false) {
