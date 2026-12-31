@@ -53,6 +53,11 @@ pub(crate) fn bar_hwnd() -> HWND { unsafe { FindWindowW(wide("topbar").as_ptr(),
 
 pub(crate) fn bar_up() -> bool { !bar_hwnd().is_null() }
 
+/// Both the bar window and its `Shell_TrayWnd` compatibility host exist, so tray apps started now can add their icons.
+fn tray_ready() -> bool {
+    bar_up() && unsafe { !FindWindowW(wide("Shell_TrayWnd").as_ptr(), std::ptr::null()).is_null() }
+}
+
 /// The bar's program runs in this session, with its window or before it: it holds this mutex from its start to its end.
 pub(crate) fn bar_running() -> bool { mutex_held(r"Local\topbar-single") }
 
@@ -226,23 +231,24 @@ pub(crate) fn run_shell() {
     let desktop_up = || unsafe { !FindWindowW(wide("Progman").as_ptr(), wide("rs-desktop").as_ptr()).is_null() };
     log(&format!("desktop exe {} exists={} up={}", desktop.display(), desktop.exists(), desktop_up()));
     if desktop.exists() && !desktop_up() { let ok = winrust_common::launch::executable_args(&desktop, &["--desktop"]); log(&format!("desktop spawn (user token) -> {ok}")); }
+    // The bar and its tray host must be up before the Run entries: like on Explorer, a tray app started earlier
+    // (Windows Security's SecurityHealthSystray) fails to add its icon and exits without one.
+    // Prefer the installed task, just like overlay mode. User-mode installs fall back to a direct launch.
+    crate::overlay_boot::start_topbar_fast();
+    let hotkeys = find_exe("reshell.exe"); // lives in topbar's folder, not ours
+    if hotkeys.exists() { log(&format!("reshell spawn -> {:?}", quiet(&hotkeys).spawn().map(|_| ()))); }
+    // Wait for the bar and its tray host (bounded) before dismissing the Winlogon logon screen or starting Run entries.
+    for _ in 0..100 {
+        if tray_ready() { break; }
+        thread::sleep(Duration::from_millis(100));
+    }
     if !claim_autostart().handled {
         let list = autostart();
         log(&format!("autostart: {} entries", list.len()));
         for entry in list { launch(entry); }
     }
     crate::runonce::start_hkcu_run_once(true);
-    thread::sleep(Duration::from_secs(4)); // topbar may already have been started by its own Run entry
     set_wallpaper();
-    // Prefer the installed task, just like overlay mode. User-mode installs fall back to a direct launch.
-    crate::overlay_boot::start_topbar_fast();
-    let hotkeys = find_exe("reshell.exe"); // lives in topbar's folder, not ours
-    if hotkeys.exists() { log(&format!("reshell spawn -> {:?}", quiet(&hotkeys).spawn().map(|_| ()))); }
-    // Wait briefly for topbar to come up before dismissing the Winlogon logon screen.
-    for _ in 0..30 {
-        if bar_up() { break; }
-        thread::sleep(Duration::from_millis(100));
-    }
     signal_winlogon_shell_ready();
     // the supervisor runs on its own thread; this one owns the hotkeys (RegisterHotKey needs the thread's message loop)
     thread::spawn(supervise);
