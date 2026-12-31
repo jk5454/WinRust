@@ -16,7 +16,7 @@ pub enum Tool {
 pub const TOOLS: [Tool; 6] = [Tool::Search, Tool::Topbar, Tool::Explorer, Tool::TaskMgr, Tool::PhotoView, Tool::WizTree];
 
 pub(crate) fn program_file(rel: &str) -> PathBuf {
-    PathBuf::from(crate::launch::program_files_dir()).join(rel)
+    crate::install::home().join(rel)
 }
 
 pub(crate) fn pf(rel: &str) -> bool {
@@ -82,7 +82,7 @@ impl Tool {
             Tool::PhotoView => pf(r"photoview\photoview.exe"),
             Tool::WizTree => {
                 pf(r"winrust-disk\wiztree.exe")
-                    || std::fs::read(program_file(r"wiztree\wiztree.exe"))
+                    || std::fs::read(crate::install::legacy_dir("wiztree").join("wiztree.exe"))
                         .is_ok_and(|b| b.windows(12).any(|w| w == b"WinRust Disk"))
             }
         }
