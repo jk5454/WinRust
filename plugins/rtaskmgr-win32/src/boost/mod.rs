@@ -109,22 +109,18 @@ pub fn take_done() -> Vec<String> {
     std::mem::take(&mut *DONE.lock().unwrap())
 }
 
-fn program_files() -> PathBuf {
-    PathBuf::from(std::env::var_os("ProgramFiles").unwrap_or_else(|| r"C:\Program Files".into()))
-}
-
 pub(super) fn program_data() -> PathBuf {
     PathBuf::from(std::env::var_os("ProgramData").unwrap_or_else(|| r"C:\ProgramData".into()))
 }
 
 fn topbar_installed() -> bool {
-    program_files().join(r"topbar\topbar.exe").is_file()
+    winrust_common::install::dir("topbar").join("topbar.exe").is_file() || winrust_common::install::legacy_dir("topbar").join("topbar.exe").is_file()
 }
 
 /// debloat.exe: установленный плагин или копия рядом с диспетчером (её кладёт установщик).
 fn debloat_exe() -> Option<PathBuf> {
     let near = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.join("debloat.exe")));
-    [Some(program_files().join(r"debloat\debloat.exe")), near].into_iter().flatten().find(|p| p.is_file())
+    [Some(winrust_common::install::dir("debloat").join("debloat.exe")), Some(winrust_common::install::legacy_dir("debloat").join("debloat.exe")), near].into_iter().flatten().find(|p| p.is_file())
 }
 
 fn debloat_applied(group: &str) -> bool {

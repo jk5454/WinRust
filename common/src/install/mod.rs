@@ -40,7 +40,7 @@ pub use notify::{
     filter_stable_release_for, format_notice_uri, format_updater_args, parse_dev_uri,
     parse_notify_id, resolve_dev_action, stable_release_offered,
 };
-pub use paths::{component_exe_paths, dir, legacy_dir, update_target_for_backup};
+pub use paths::{ROOT_FOLDER, component_exe_paths, dir, legacy_dir, update_target_for_backup};
 pub use stale::{
     CompState, component_statuses, is_running_stale, matches_exe_or_old,
     read_last_install_log_autoupdate, restart_all_stale_components, restart_stale_component, restart_stale_topbar,

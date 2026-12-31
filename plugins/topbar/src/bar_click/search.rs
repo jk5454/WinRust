@@ -26,7 +26,7 @@ pub(crate) unsafe fn search_click(bar: HWND) {
         return;
     }
     let action = request(false, || open_launcher(), || {
-        let exe = PathBuf::from(i18n::launch::program_files_dir()).join(r"rs-search\rs-launcher.exe");
+        let exe = winrust_common::install::dir("rs-search").join("rs-launcher.exe");
         exe.is_file() && i18n::launch::program(&exe.to_string_lossy())
             && SetTimer(main, LAUNCH_TIMER, 50, Some(wait_for_launcher)) != 0
     });

@@ -25,13 +25,19 @@ fn program_files() -> PathBuf {
 pub(crate) fn find_exe(name: &str) -> PathBuf {
     let own = dir().join(name);
     if own.exists() { return own; }
-    program_files().join("topbar").join(name)
+    let top = winrust_common::install::dir("topbar").join(name);
+    if top.exists() { return top; }
+    winrust_common::install::legacy_dir("topbar").join(name)
 }
 
-/// Finds `rust-explorer.exe` next to `rs-shell.exe`, else in its Program Files folder, else in topbar's folder.
+/// Finds `rust-explorer.exe` next to `rs-shell.exe`, else under `%ProgramFiles%\WinRust` (its own folder, then topbar's),
+/// else in the old per-component folders before the unified layout.
 pub(crate) fn find_explorer(own_dir: &Path, program_files: &Path) -> Option<PathBuf> {
+    let root = program_files.join(winrust_common::install::ROOT_FOLDER);
     [
         own_dir.join("rust-explorer.exe"),
+        root.join("rust-explorer").join("rust-explorer.exe"),
+        root.join("topbar").join("rust-explorer.exe"),
         program_files.join("rust-explorer").join("rust-explorer.exe"),
         program_files.join("topbar").join("rust-explorer.exe"),
     ]

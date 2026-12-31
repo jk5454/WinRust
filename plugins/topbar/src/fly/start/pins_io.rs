@@ -175,7 +175,7 @@ fn loose_worker() -> &'static (Mutex<Option<(u64, String, isize)>>, Condvar) {
     LOOSE_WORK.get_or_init(|| {
         let pair = (Mutex::new(None), Condvar::new());
         crate::shared::spawn(|| {
-            let rs = PathBuf::from(std::env::var_os("ProgramFiles").unwrap_or_default()).join(r"rs-search\rs.exe");
+            let rs = winrust_common::install::dir("rs-search").join("rs.exe");
             let (lock, cvar) = LOOSE_WORK.get().unwrap();
             let mut last_done = 0u64;
             loop {

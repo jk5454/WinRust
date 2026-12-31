@@ -63,9 +63,28 @@ const TRUSTED_MS_SIGNERS: [&str; 5] = [
 ];
 
 /// Относительные пути собственных программ WinRust внутри защищённой папки `%ProgramFiles%`.
-const WINRUST_EXES: [&str; 23] = [
+const WINRUST_EXES: &[&str] = &[
     r"winrust\winrust.exe",
     r"winrust\winrust updater.exe",
+    r"winrust\topbar\topbar.exe",
+    r"winrust\topbar\reshell.exe",
+    r"winrust\topbar\oxid-settings.exe",
+    r"winrust\topbar\rusty-lyrics.exe",
+    r"winrust\rust-explorer\rust-explorer.exe",
+    r"winrust\rust-explorer\rs-shell.exe",
+    r"winrust\winrust-files\rs-files.exe",
+    r"winrust\rs-search\rs.exe",
+    r"winrust\rs-search\rs-launcher.exe",
+    r"winrust\rtaskmgr\rtaskmgr-win32.exe",
+    r"winrust\rtaskmgr\rs-du.exe",
+    r"winrust\debloat\debloat.exe",
+    r"winrust\rust-settings\rust-settings.exe",
+    r"winrust\rust-settings\rs-wallpaper.exe",
+    r"winrust\rust-shortcuts\rust-shortcuts.exe",
+    r"winrust\photoview\photoview.exe",
+    r"winrust\winrust-disk\wiztree.exe",
+    r"winrust\wintools\wintools.exe",
+    // the legacy layout before the unified root, still present while an update migrates
     r"topbar\topbar.exe",
     r"topbar\reshell.exe",
     r"topbar\oxid-settings.exe",

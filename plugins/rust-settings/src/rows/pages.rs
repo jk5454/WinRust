@@ -215,7 +215,7 @@ pub(crate) fn pages_for(build: impl Fn(usize) -> bool) -> Vec<Page> {
 
 /// The topbar is installed: only it reads the list of displays without a taskbar and exposes its page.
 pub(crate) fn topbar_installed() -> bool {
-    std::path::PathBuf::from(std::env::var("ProgramFiles").unwrap_or_else(|_| r"C:\Program Files".into())).join(r"topbar\topbar.exe").is_file()
+    winrust_common::install::dir("topbar").join("topbar.exe").is_file() || winrust_common::install::legacy_dir("topbar").join("topbar.exe").is_file()
 }
 
 pub(crate) fn page_visible_with(page: usize, has_topbar: bool) -> bool {

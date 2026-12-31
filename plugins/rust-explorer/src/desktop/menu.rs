@@ -55,7 +55,7 @@ pub(crate) unsafe fn bg_menu(h: HWND, at: Option<POINT>) {
     let mut custom_terms = Vec::new();
     // One row per family: two kinds of "new", five ways to open a terminal here, six switches of how the desktop looks.
     // A column of nineteen equal rows is read from the top every time; each family is a submenu now.
-    let disk = env::var_os("ProgramFiles").map(|p| PathBuf::from(p).join(r"winrust-disk\wiztree.exe")).filter(|p| p.is_file());
+    let disk = Some(winrust_common::install::dir("winrust-disk").join("wiztree.exe")).filter(|p| p.is_file());
     let paste_lbl = tr!("rust_explorer.paste");
     let new = CreatePopupMenu();
     let choices = newfile::populate(new);
