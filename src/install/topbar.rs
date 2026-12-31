@@ -178,8 +178,16 @@ pub(crate) fn bar_install() -> Result<(), String> {
         put(&d.join("oxid-settings.exe"), &bar_dir().join("oxid-settings.exe"))?;
         widget_install(&d.join("view-bar-spotify.exe"));
         let dst = bar_dir().join("topbar.exe");
-        let _ = run("taskkill", &["/f", "/im", "topbar.exe"]);
-        put(&d.join("topbar.exe"), &dst)?;
+        // A running topbar cannot be overwritten, and rs-shell and reshell restart it as soon as it ends (their
+        // watchdogs bring the taskbar back and start the bar, closing the window for put to replace the file).
+        // Move the old image aside and put the new one at its place first, then end the old process: the watchers
+        // or the task start the new file.
+        if dst.is_file() {
+            crate::update::swap::swap_all(&d.join("topbar.exe"), std::slice::from_ref(&dst))?;
+            let _ = run("taskkill", &["/f", "/im", "topbar.exe"]);
+        } else {
+            put(&d.join("topbar.exe"), &dst)?;
+        }
         fs::create_dir_all(tm_dir()).map_err(|e| e.to_string())?;
         put(&d.join("rs-du.exe"), &tm_dir().join("rs-du.exe"))?; // topbar menu "Чистильщик диска"
         let rsh = bar_dir().join("reshell.exe"); // Win+1/2/3 desktop hotkeys, no args = hotkeys
