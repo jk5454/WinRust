@@ -10,10 +10,16 @@ const EXT_HIDE: &str = "ext-hide";
 const PERMANENT_DEFAULT_NO: &str = "permanent-delete-default-no";
 const SHIFT_SKIP_CONFIRM: &str = "shift-delete-no-confirm";
 const DELETE_PERMANENTLY: &str = "delete-permanently";
+const CLOUD_STATUS_OFF: &str = "cloud-status-off"; // present = cloud sync status hidden
+const GIT_STATUS: &str = "git-status"; // present = Git worktree badges on
+const MULTI_STATUS_BADGES: &str = "multi-status-badges"; // present = cloud and Git badges shown separately
 
 pub(crate) const DEFAULT_YES: u8 = 0;
 pub(crate) const SHIFT_NO_CONFIRM: u8 = 1;
 pub(crate) const DELETE_PERM: u8 = 2;
+pub(crate) const CLOUD_STATUS: u8 = 3;
+pub(crate) const GIT_STATUS_FLAG: u8 = 4;
+pub(crate) const MULTI_BADGES: u8 = 5;
 
 fn marker_dir() -> Option<PathBuf> { std::env::var_os("APPDATA").map(|d| PathBuf::from(d).join(DIR)) }
 
@@ -48,6 +54,9 @@ pub(crate) fn flag_in(dir: &Path, id: u8) -> Option<bool> {
         DEFAULT_YES => Some(!dir.join(PERMANENT_DEFAULT_NO).exists()),
         SHIFT_NO_CONFIRM => Some(dir.join(SHIFT_SKIP_CONFIRM).exists()),
         DELETE_PERM => Some(dir.join(DELETE_PERMANENTLY).exists()),
+        CLOUD_STATUS => Some(!dir.join(CLOUD_STATUS_OFF).exists()),
+        GIT_STATUS_FLAG => Some(dir.join(GIT_STATUS).exists()),
+        MULTI_BADGES => Some(dir.join(MULTI_STATUS_BADGES).exists()),
         _ => None,
     }
 }
@@ -57,11 +66,14 @@ pub(crate) fn toggle_in(dir: &Path, id: u8) {
         DEFAULT_YES => PERMANENT_DEFAULT_NO,
         SHIFT_NO_CONFIRM => SHIFT_SKIP_CONFIRM,
         DELETE_PERM => DELETE_PERMANENTLY,
+        CLOUD_STATUS => CLOUD_STATUS_OFF,
+        GIT_STATUS_FLAG => GIT_STATUS,
+        MULTI_BADGES => MULTI_STATUS_BADGES,
         _ => return,
     };
     let on = flag_in(dir, id).unwrap_or(false);
-    // the #4160 marker is inverted: present means "default No"
-    set_in(dir, name, if id == DEFAULT_YES { on } else { !on });
+    // the #4160 marker is inverted: present means "default No"; cloud status has an inverted off-marker too
+    set_in(dir, name, if id == DEFAULT_YES || id == CLOUD_STATUS { on } else { !on });
 }
 
 /// Tells running rust-explorer windows to re-read their options and redraw their labels.
@@ -111,6 +123,10 @@ pub(crate) fn rows() -> Vec<Row> {
         Row::Switch(tr!("rust_settings.default_shift_delete_to_yes").into(), || flag(DEFAULT_YES), Op::ExplorerFlag(DEFAULT_YES)),
         Row::Switch(tr!("rust_settings.shift_delete_skips_confirmation").into(), || flag(SHIFT_NO_CONFIRM), Op::ExplorerFlag(SHIFT_NO_CONFIRM)),
         Row::Switch(tr!("rust_settings.delete_permanently_deletes").into(), || flag(DELETE_PERM), Op::ExplorerFlag(DELETE_PERM)),
+        Row::Header(tr!("rust_settings.file_status").into()),
+        Row::Switch(tr!("rust_settings.cloud_sync_status").into(), || flag(CLOUD_STATUS), Op::ExplorerFlag(CLOUD_STATUS)),
+        Row::Switch(tr!("rust_settings.git_worktree_status").into(), || flag(GIT_STATUS_FLAG), Op::ExplorerFlag(GIT_STATUS_FLAG)),
+        Row::Switch(tr!("rust_settings.separate_status_badges").into(), || flag(MULTI_BADGES), Op::ExplorerFlag(MULTI_BADGES)),
     ]
 }
 
@@ -138,6 +154,9 @@ mod tests {
         assert_eq!(flag_in(&dir, DEFAULT_YES), Some(true)); // #4160 default
         assert_eq!(flag_in(&dir, SHIFT_NO_CONFIRM), Some(false));
         assert_eq!(flag_in(&dir, DELETE_PERM), Some(false));
+        assert_eq!(flag_in(&dir, CLOUD_STATUS), Some(true));
+        assert_eq!(flag_in(&dir, GIT_STATUS_FLAG), Some(false));
+        assert_eq!(flag_in(&dir, MULTI_BADGES), Some(false));
         assert_eq!(flag_in(&dir, 99), None);
         toggle_in(&dir, DEFAULT_YES);
         assert_eq!(flag_in(&dir, DEFAULT_YES), Some(false));
@@ -146,6 +165,20 @@ mod tests {
         toggle_in(&dir, DELETE_PERM);
         assert_eq!(flag_in(&dir, SHIFT_NO_CONFIRM), Some(true));
         assert_eq!(flag_in(&dir, DELETE_PERM), Some(true));
+        toggle_in(&dir, CLOUD_STATUS);
+        toggle_in(&dir, GIT_STATUS_FLAG);
+        toggle_in(&dir, MULTI_BADGES);
+        assert_eq!(flag_in(&dir, CLOUD_STATUS), Some(false));
+        assert!(dir.join(CLOUD_STATUS_OFF).exists());
+        assert_eq!(flag_in(&dir, GIT_STATUS_FLAG), Some(true));
+        assert_eq!(flag_in(&dir, MULTI_BADGES), Some(true));
+        toggle_in(&dir, CLOUD_STATUS);
+        toggle_in(&dir, GIT_STATUS_FLAG);
+        toggle_in(&dir, MULTI_BADGES);
+        assert_eq!(flag_in(&dir, CLOUD_STATUS), Some(true));
+        assert!(!dir.join(CLOUD_STATUS_OFF).exists());
+        assert_eq!(flag_in(&dir, GIT_STATUS_FLAG), Some(false));
+        assert_eq!(flag_in(&dir, MULTI_BADGES), Some(false));
         toggle_in(&dir, DEFAULT_YES);
         toggle_in(&dir, SHIFT_NO_CONFIRM);
         toggle_in(&dir, DELETE_PERM);
@@ -160,7 +193,7 @@ mod tests {
     fn rows_offer_extension_choice_and_all_three_deletion_switches() {
         let r = rows();
         assert!(r.iter().any(|row| matches!(row, Row::Cycle(_, _, Op::ExplorerOpt(0)))));
-        for id in [DEFAULT_YES, SHIFT_NO_CONFIRM, DELETE_PERM] {
+        for id in [DEFAULT_YES, SHIFT_NO_CONFIRM, DELETE_PERM, CLOUD_STATUS, GIT_STATUS_FLAG, MULTI_BADGES] {
             assert!(r.iter().any(|row| matches!(row, Row::Switch(_, _, Op::ExplorerFlag(x)) if *x == id)));
         }
         assert_eq!(extension_choices().0.len(), 3);

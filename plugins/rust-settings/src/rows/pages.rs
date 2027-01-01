@@ -267,7 +267,7 @@ mod tests {
         let rows = personalization_rows();
         assert!(matches!(rows.first(), Some(Row::Header(_))));
         let headers: Vec<usize> = rows.iter().enumerate().filter_map(|(i, r)| matches!(r, Row::Header(_)).then_some(i)).collect();
-        assert_eq!(headers.len(), 10);
+        assert_eq!(headers.len(), 11);
         assert!(headers.windows(2).all(|w| w[1] > w[0] + 1), "every section must have at least one row");
         let pos = |pred: fn(&Row) -> bool| rows.iter().position(pred).expect("missing expected row");
         let order = [
@@ -288,6 +288,9 @@ mod tests {
             pos(|r| matches!(r, Row::Switch(_, _, Op::ExplorerFlag(0)))),
             pos(|r| matches!(r, Row::Switch(_, _, Op::ExplorerFlag(1)))),
             pos(|r| matches!(r, Row::Switch(_, _, Op::ExplorerFlag(2)))),
+            pos(|r| matches!(r, Row::Switch(_, _, Op::ExplorerFlag(3)))),
+            pos(|r| matches!(r, Row::Switch(_, _, Op::ExplorerFlag(4)))),
+            pos(|r| matches!(r, Row::Switch(_, _, Op::ExplorerFlag(5)))),
             pos(|r| matches!(r, Row::Hint(inner, _) if matches!(inner.as_ref(), Row::Toggle { name: "AppsUseLightTheme", .. }))),
             pos(|r| matches!(r, Row::Hint(inner, _) if matches!(inner.as_ref(), Row::Toggle { name: "SystemUsesLightTheme", .. }))),
             pos(|r| matches!(r, Row::Hint(inner, _) if matches!(inner.as_ref(), Row::Toggle { name: "EnableTransparency", .. }))),
