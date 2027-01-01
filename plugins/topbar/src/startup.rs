@@ -295,6 +295,10 @@ pub(super) fn run() {
                 }
             }
         });
+        // Like Explorer: the bar window, tray host and all startup state are ready, and the message loop is one
+        // instruction away. Now release rs-shell's Run/RunOnce/Startup entries (TRAY_READY_EVENT), so tray apps can
+        // register their icons immediately; TaskbarCreated was announced above for anything started earlier.
+        crate::tray::signal_tray_ready();
         let mut m: MSG = zeroed();
         while winrust_common::msg::next(&mut m) {
             if fly::start_admin_key(&m) { continue; }

@@ -66,7 +66,7 @@ pub(crate) const SHELL_TRAY_CLASS: &str = "Shell_TrayWnd";
 /// Our own host window (hidden, topmost): apps reach it through the compatibility `Shell_TrayWnd` window, which runs
 /// the same window procedure.
 /// Tells rs-shell (and any other waiter) that the tray host windows are ready; manual-reset named event.
-pub(super) fn signal_tray_ready() {
+pub(crate) fn signal_tray_ready() {
     use windows_sys::Win32::System::Threading::{CreateEventW, OpenEventW, SetEvent};
     use std::sync::atomic::AtomicIsize;
     static HELD: AtomicIsize = AtomicIsize::new(0);
@@ -99,7 +99,6 @@ pub(super) unsafe fn create_host() {
     // carries it (see ensure_compat). Without it HrInit failed (E_NOTIMPL) for every app while the bar ran.
     SetPropW(host, wide("TaskbandHWND").as_ptr(), host);
     ensure_compat();
-    if !COMPAT.get().is_null() { signal_tray_ready(); }
 }
 
 /// The bar may run elevated while apps and explorer do not; UIPI would drop their messages (icon data and QUNS 0x4EF).
@@ -140,7 +139,6 @@ unsafe fn ensure_compat() {
     // ITaskbarList::HrInit reads the task band from this property of the first Shell_TrayWnd: DeleteTab / AddTab then
     // come to the host (tray_proc).
     SetPropW(compat, wide("TaskbandHWND").as_ptr(), HOST.get());
-    signal_tray_ready();
 }
 
 /// Destroys both tray host windows (own-class host and the `Shell_TrayWnd` compatibility window). True when a host existed.
