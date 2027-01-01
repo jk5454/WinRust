@@ -77,6 +77,24 @@ pub(crate) fn state_at(path: &Path, attrs: u32) -> u8 {
     classified(attrs, reparse_only && cloud_reparse(path))
 }
 
+/// Cloud Files disguises placeholders by default: a process whose placeholder compatibility mode resolves to disguise
+/// sees a cloud file as an ordinary one (no REPARSE_POINT, OFFLINE, PINNED or UNPINNED bit), while Windows Explorer
+/// sees the real attributes. Ask ntdll for the exposed mode once per process, like Explorer does; without it every
+/// cloud state below reads as NONE and the Status column stays empty. No-op before Windows 10 1803 (no such export).
+pub(crate) fn expose_placeholders() {
+    use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+    const PHCM_EXPOSE_PLACEHOLDERS: i8 = 2;
+    unsafe {
+        let ntdll = GetModuleHandleW(crate::w("ntdll.dll").as_ptr());
+        if ntdll.is_null() {
+            return;
+        }
+        let Some(f) = GetProcAddress(ntdll, c"RtlSetProcessPlaceholderCompatibilityMode".as_ptr().cast()) else { return };
+        let set: unsafe extern "system" fn(i8) -> i8 = std::mem::transmute(f);
+        let _ = set(PHCM_EXPOSE_PLACEHOLDERS);
+    }
+}
+
 /// The cell text, worded as Windows Explorer words it (propsys.dll.mui, "Availability status").
 pub(crate) fn text(st: u8) -> &'static str {
     match st {
