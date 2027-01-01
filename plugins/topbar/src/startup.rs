@@ -174,14 +174,17 @@ pub(super) fn run() {
         if m.is_null() || GetLastError() == ERROR_ALREADY_EXISTS || !FindWindowW(wide("topbar").as_ptr(), null()).is_null() {
             return; // already running
         }
+        boot_trace::mark("run: single instance guard");
         // our Shell_TrayWnd up before Explorer's kept a sign-in Explorer from becoming the shell (no Settings, no Win+I)
         winrust_common::settings::wait_for_explorer(std::time::Duration::from_secs(45));
+        boot_trace::mark("run: wait_for_explorer");
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         ensure_hide_minimized();
         let (mut gtok, mut gin): (usize, GdiplusStartupInput) = (0, zeroed());
         gin.GdiplusVersion = 1;
         GdiplusStartup(&mut gtok, &gin, null_mut()); // anti-aliased shapes; fill() falls back to GDI if this failed
         winrust_common::style::load_private_fonts(); // Inter for the macOS style, when it ships next to the exe
+        boot_trace::mark("run: gdi+ and fonts");
         SH_MSG.set(RegisterWindowMessageW(wide("SHELLHOOK").as_ptr()));
         barmon::apply(); // the monitor chosen for the main bar (default: the primary one)
         let s = main_bar_scale();
@@ -190,18 +193,24 @@ pub(super) fn run() {
         thread::spawn(fly::load_apps); // overlap the shortcut scan with reading tray preferences and pins
         // our own list once the user moved an icon; before that, what Windows 11 shows on its taskbar
         SHOWN.set(std::fs::read_to_string(appdata_file("topbar-tray.txt")).ok().map(|s| s.lines().map(str::to_string).collect()).or_else(windows_promoted));
+        boot_trace::mark("run: tray preferences");
         load_pins();
+        boot_trace::mark("run: load_pins");
         pins::seed(); // the pin folder watcher starts from what was just loaded
         fly::init(GetModuleHandleW(null()));
+        boot_trace::mark("run: fly init");
         // Speed-page helpers: efficiency mode (Game profile, minimized programs), auto standby purge, packaged shell-process block guard
         for f in [winrust_common::eco::auto_loop as fn(), || winrust_common::calm::auto_loop(winrust_common::audio::playing), winrust_common::mem::auto_loop, winrust_common::shell_block::guard_loop] { thread::spawn(f); }
+        boot_trace::mark("run: background loops");
         let hi = GetModuleHandleW(null());
         let class = wide("topbar");
         let wc = WNDCLASSW { lpfnWndProc: Some(wndproc), hInstance: hi, hCursor: LoadCursorW(null_mut(), IDC_ARROW), lpszClassName: class.as_ptr(), ..zeroed() };
         RegisterClassW(&wc);
         let [bx, by, br, _] = barmon::rect();
         let hwnd = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_LAYERED, class.as_ptr(), class.as_ptr(), WS_POPUP, bx, by, br - bx, bar_h(), null_mut(), null_mut(), hi, null());
+        boot_trace::mark("run: bar window created");
         create_host();
+        boot_trace::mark("run: tray host created");
         // The bar may run elevated while apps and explorer do not; UIPI would drop their messages to us (appbar callbacks).
         ChangeWindowMessageFilterEx(hwnd, SH_MSG.get(), MSGFLT_ALLOW, null_mut());
         for m in [CALLBACK, i18n::style::msg(), i18n::style::bar_settings_msg()] { ChangeWindowMessageFilterEx(hwnd, m, MSGFLT_ALLOW, null_mut()); }
@@ -238,6 +247,7 @@ pub(super) fn run() {
         update_remote_fg(GetForegroundWindow());
         quick::refresh();
         system_theme::sync(); announce(); // sync SystemUsesLightTheme before apps re-add their tray icons
+        boot_trace::mark("run: style sync and announce");
         fly::read_mixer_ahead(); // the first opening of the sound panel has its list
         SetTimer(hwnd, 1, 1000, None); // status poll; windows come from win_event
         lang::sync_poll_rate(hwnd); // arm LANG_TIMER only for a Chinese/Japanese IME or active elevated drag
@@ -299,6 +309,7 @@ pub(super) fn run() {
         // instruction away. Now release rs-shell's Run/RunOnce/Startup entries (TRAY_READY_EVENT), so tray apps can
         // register their icons immediately; TaskbarCreated was announced above for anything started earlier.
         crate::tray::signal_tray_ready();
+        boot_trace::mark("run: tray ready signalled");
         let mut m: MSG = zeroed();
         while winrust_common::msg::next(&mut m) {
             if fly::start_admin_key(&m) { continue; }

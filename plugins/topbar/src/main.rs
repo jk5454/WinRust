@@ -139,6 +139,7 @@ mod bar_input;
 mod menu_dismiss; // dismissing foreign tray menus on empty bar clicks (#4209)
 mod bar_wheel;
 mod startup;
+mod boot_trace; // phase timings of the bar's own start (topbar-start.log)
 mod start_program; // the program Start opens instead of ours
 #[cfg(test)]
 mod main_tests;
@@ -234,7 +235,9 @@ const WINX_POWER: [(&str, &str, &str, &str, &str, &str); 5] = [
 const WINX_KEYS: [&str; 22] = ["b", "f", "o", "v", "y", "m", "w", "k", "g", "i", "a", "t", "n", "e", "r", "d", "", "", "us", "uh", "ur", "uu"];
 
 fn main() {
+    boot_trace::begin("main");
     winrust_common::launch::trust_env();
+    boot_trace::mark("trust_env");
     winrust_common::crash::log_panics("topbar");
     if elevate::run_child() {
         return;
@@ -249,5 +252,6 @@ fn main() {
     if std::env::args().len() == 1 && winrust_common::launch::leave_job() {
         return; // the bar of an account without admin rights, from its logon task
     }
+    boot_trace::mark("before startup::run");
     startup::run();
 }

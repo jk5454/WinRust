@@ -248,8 +248,13 @@ pub(crate) fn run_shell() {
     crate::overlay_boot::start_topbar_fast();
     let hotkeys = find_exe("reshell.exe"); // lives in topbar's folder, not ours
     if hotkeys.exists() { log(&format!("reshell spawn -> {:?}", quiet(&hotkeys).spawn().map(|_| ()))); }
+    let desktop_shown = || unsafe {
+        let h = FindWindowW(wide("Progman").as_ptr(), wide("rs-desktop").as_ptr());
+        !h.is_null() && IsWindowVisible(h) != 0
+    };
     let wait_start = Instant::now();
     let (mut signalled, mut retries, mut missing_since, mut last_report) = (false, 0u8, None::<Instant>, Duration::ZERO);
+    let (mut bar_seen, mut tray_seen, mut desk_seen) = (false, false, false);
     loop {
         if !ev.is_null() {
             use windows_sys::Win32::System::Threading::WaitForSingleObject;
@@ -258,6 +263,11 @@ pub(crate) fn run_shell() {
             thread::sleep(Duration::from_millis(50));
         }
         if tray_ready() { break; } // older topbar without the event: fall back to the windows
+        // What the user sees first: the desktop's blank colour until the desktop window shows, then the bar. Logged once
+        // each so a slow sign-in can be read back from this file ("bar window up after 18s").
+        if !bar_seen && bar_up() { bar_seen = true; log(&format!("bar window up after {:?}", wait_start.elapsed())); }
+        if !tray_seen && shell_tray_up() { tray_seen = true; log(&format!("tray host window up after {:?}", wait_start.elapsed())); }
+        if !desk_seen && desktop_shown() { desk_seen = true; log(&format!("desktop window shown after {:?}", wait_start.elapsed())); }
         if bar_running() {
             missing_since = None;
         } else {
@@ -275,7 +285,10 @@ pub(crate) fn run_shell() {
             last_report = wait_start.elapsed();
             log(&format!("waiting for tray host: bar={} shell_tray={} topbar_running={} after {:?}", bar_up(), shell_tray_up(), bar_running(), wait_start.elapsed()));
         }
-        if wait_start.elapsed() >= Duration::from_secs(15) { break; } // safety net for a hung topbar
+        // Safety net for a topbar that hangs after it started. A cold boot over a slow disk took longer than the old
+        // 15 s, and the Run entries then started before the tray host existed: Windows Security's tray icon failed to
+        // register and its program exited. A bar process that is alive keeps the wait going; only a missing bar breaks out.
+        if wait_start.elapsed() >= Duration::from_secs(45) { break; }
     }
     if !ev.is_null() { unsafe { windows_sys::Win32::Foundation::CloseHandle(ev); } }
     log(&format!("tray ready={} event={} bar={} shell_tray={} after {:?}", tray_ready(), signalled, bar_up(), shell_tray_up(), wait_start.elapsed()));
