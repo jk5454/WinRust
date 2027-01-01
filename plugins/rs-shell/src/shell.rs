@@ -53,9 +53,13 @@ pub(crate) fn bar_hwnd() -> HWND { unsafe { FindWindowW(wide("topbar").as_ptr(),
 
 pub(crate) fn bar_up() -> bool { !bar_hwnd().is_null() }
 
+fn shell_tray_up() -> bool {
+    unsafe { !FindWindowW(wide("Shell_TrayWnd").as_ptr(), std::ptr::null()).is_null() }
+}
+
 /// Both the bar window and its `Shell_TrayWnd` compatibility host exist, so tray apps started now can add their icons.
 fn tray_ready() -> bool {
-    bar_up() && unsafe { !FindWindowW(wide("Shell_TrayWnd").as_ptr(), std::ptr::null()).is_null() }
+    bar_up() && shell_tray_up()
 }
 
 /// The bar's program runs in this session, with its window or before it: it holds this mutex from its start to its end.
@@ -237,11 +241,14 @@ pub(crate) fn run_shell() {
     crate::overlay_boot::start_topbar_fast();
     let hotkeys = find_exe("reshell.exe"); // lives in topbar's folder, not ours
     if hotkeys.exists() { log(&format!("reshell spawn -> {:?}", quiet(&hotkeys).spawn().map(|_| ()))); }
-    // Wait for the bar and its tray host (bounded) before dismissing the Winlogon logon screen or starting Run entries.
-    for _ in 0..100 {
-        if tray_ready() { break; }
+    // Wait for the bar and its tray host before dismissing the Winlogon logon screen or starting Run entries. Cold
+    // sign-in can take over 10 s (font/icon loading and antivirus scanning of the bar), and a tray app started before
+    // the host exists (Windows Security's SecurityHealthSystray) fails to add its icon and exits.
+    let wait_start = Instant::now();
+    while wait_start.elapsed() < Duration::from_secs(30) && !tray_ready() {
         thread::sleep(Duration::from_millis(100));
     }
+    log(&format!("tray ready={} bar={} shell_tray={} after {:?}", tray_ready(), bar_up(), shell_tray_up(), wait_start.elapsed()));
     if !claim_autostart().handled {
         let list = autostart();
         log(&format!("autostart: {} entries", list.len()));
