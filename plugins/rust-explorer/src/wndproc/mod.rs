@@ -6,6 +6,11 @@ pub(crate) use events::dispatch_loop_key;
 pub(crate) unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     unsafe {
         winrust_common::launch::refresh_env(m, lp);
+        if m == WM_SETTINGCHANGE && !desk() && crate::status_opts::reload() {
+            crate::git_status::clear();
+            crate::rowicons::refresh_types();
+            crate::reload_kept(h);
+        }
         if !desk() && m != WM_NULL && m == pins::changed_msg() { if wp != h as usize { ui::nav_refresh_pins(); } return 0; }
         if !desk() && m != WM_NULL && m == folders::changed_msg() { if wp != h as usize && !ui::searching() && folders::changed_is(lp, &cur_dir()) { reload_kept(h); } return 0; }
         if !desk() && m == WM_ACTIVATE {
@@ -220,6 +225,7 @@ pub(crate) unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARA
             WM_RETRY => { retry_rename(h); 0 }
             WM_RENAMED => { show_renamed(wm::RENAMED.take(wp)); 0 }
             wm::WM_ROWS => { listing::answered(h, wm::ROWS.take(wp)); 0 }
+            wm::WM_GIT => { crate::git_status::apply(h); 0 }
             WM_SELECT => { startup::on_select_msg(h, &wm::SELECT.take(wp)); 0 }
             WM_NET => {
                 let (request, p, result) = wm::NET.take(wp);

@@ -5,6 +5,15 @@ pub(super) use view::wheel_steps;
 use super::*;
 const SEE_MASK_FLAG_NO_UI: u32 = 0x0000_0400;
 
+/// Runs the shell's default action for a virtual namespace CLSID (e.g. 百度网盘 in This PC): opens the provider's
+/// software/Explorer view exactly as double-clicking it in Windows' own This PC does.
+pub(super) fn open_shellns(clsid: &str) {
+    let target = format!("shell:::{clsid}");
+    let (verb, file) = (w("open"), w(&target));
+    let r = unsafe { ShellExecuteW(ptr::null_mut(), verb.as_ptr(), file.as_ptr(), ptr::null(), ptr::null(), SW_SHOWNORMAL) } as isize;
+    if r <= 32 { winrust_common::launch::program(&format!("explorer.exe {target}")); }
+}
+
 /// Back / forward along the visited-folder trail. Search results are not on it: from them Back leads to the folder they cover.
 pub(super) fn nav(h: HWND, back: bool) {
     if back && ui::searching() { return go(h, cur_dir()); }

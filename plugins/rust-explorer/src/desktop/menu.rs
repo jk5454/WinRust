@@ -86,7 +86,7 @@ pub(crate) unsafe fn bg_menu(h: HWND, at: Option<POINT>) {
             (1, "\u{E787}", tr!("rust_explorer.date_modified")),
             (2, "\u{E7C3}", tr!("rust_explorer.type")),
             (3, "\u{E9D9}", tr!("rust_explorer.size")),
-            (4, "\u{E753}", crate::availability::label()),
+            (4, "\u{E753}", crate::status::label()),
             (sort_extra::CREATED_COL, "\u{E787}", sort_extra::created_label()),
             (sort_extra::DURATION_COL, "\u{E823}", sort_extra::duration_label()),
         ];

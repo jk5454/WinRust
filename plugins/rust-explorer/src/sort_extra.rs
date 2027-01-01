@@ -233,7 +233,7 @@ pub(crate) fn ensure_durations(h: windows_sys::Win32::Foundation::HWND) {
             return;
         }
         for r in st.rows.iter_mut().chain(st.hidden.iter_mut().flatten()) {
-            if r.hdr || r.dir || r.avail == availability::ONLINE || !is_media_file(&r.name) {
+            if r.hdr || r.dir || crate::status::cloud_of(r.avail) == availability::ONLINE || !is_media_file(&r.name) {
                 continue;
             }
             let key = (exact::row_path(&dir, &r.name), r.size, r.time, r.created);

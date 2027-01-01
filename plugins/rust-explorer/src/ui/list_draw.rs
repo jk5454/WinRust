@@ -292,8 +292,8 @@ pub unsafe fn list_draw(lp: LPARAM) -> LRESULT {
                 if let Some(value) = value { text(dc, &value, size_cell(RECT { right: x[4].min(pill.right), ..pill }, cw[3]), dim, DT_RIGHT); }
             }
             if cw[4] > 0 {
-                let av = crate::availability::text(avail);
-                if !av.is_empty() { text(dc, av, rc(x[4] + sc(CELL_LEFT), pill.top, x[4] + cw[4] - sc(CELL_RIGHT), pill.bottom), dim, DT_LEFT | DT_END_ELLIPSIS); }
+                let av = crate::status::text(avail);
+                if !av.is_empty() { text(dc, &av, rc(x[4] + sc(CELL_LEFT), pill.top, x[4] + cw[4] - sc(CELL_RIGHT), pill.bottom), dim, DT_LEFT | DT_END_ELLIPSIS); }
             }
             SelectObject(dc, of);
             CDRF_SKIPDEFAULT as isize

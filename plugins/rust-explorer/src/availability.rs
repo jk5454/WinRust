@@ -77,19 +77,6 @@ pub(crate) fn state_at(path: &Path, attrs: u32) -> u8 {
     classified(attrs, reparse_only && cloud_reparse(path))
 }
 
-/// The column heading, worded as Windows Explorer words it (propsys.dll.mui, "Availability status").
-pub(crate) fn label() -> &'static str {
-    tr!("rust_explorer.availability_status")
-}
-
-/// Whether the column has anything to show: as in Windows Explorer, only where there are cloud files.
-pub(crate) fn any(mut states: impl Iterator<Item = u8>) -> bool { states.any(|st| st != NONE) }
-
-/// The heading of the availability column: empty on This PC, whose rows are drives.
-pub(crate) fn header(drives: bool) -> &'static str {
-    if drives { "" } else { label() }
-}
-
 /// The cell text, worded as Windows Explorer words it (propsys.dll.mui, "Availability status").
 pub(crate) fn text(st: u8) -> &'static str {
     match st {
@@ -104,13 +91,6 @@ pub(crate) fn text(st: u8) -> &'static str {
 mod tests {
     use super::*;
     use winrust_common::{lang, Lang};
-
-    #[test]
-    fn the_column_needs_a_cloud_file() {
-        assert!(!super::any([NONE, NONE].into_iter()));
-        assert!(!super::any(std::iter::empty()));
-        assert!(super::any([NONE, ONLINE].into_iter()));
-    }
 
     #[test]
     fn states_follow_the_cloud_files_attribute_flags() {
@@ -145,8 +125,6 @@ mod tests {
     #[test]
     fn texts_follow_the_state_and_match_the_language() {
         assert_eq!(text(NONE), "");
-        assert!(!label().is_empty());
-        assert!(header(true).is_empty() && !header(false).is_empty(), "no availability heading on This PC");
         for st in [ONLINE, LOCAL, ALWAYS] {
             assert!(!text(st).is_empty());
         }

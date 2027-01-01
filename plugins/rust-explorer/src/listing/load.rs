@@ -226,6 +226,7 @@ pub(super) fn load_rows(h: HWND, dir: PathBuf, seen: Option<std::time::SystemTim
         details::refresh(); // a new folder or a new selection: the details pane follows
         unsafe { ui::status_dirty(h) }; // and so does the item count
     }
+    crate::git_status::folder_shown(h, &dir);
 }
 
 /// The folder directly inside `dir` that leads to `from`; None when `from` is not below `dir`.

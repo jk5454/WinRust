@@ -213,7 +213,7 @@ pub unsafe fn measure_columns(list: HWND, keep: bool) {
         SelectObject(dc, old);
     }
     // no availability column on This PC, nor where no row would have anything in it
-    let cloud = !drives && ST.with_borrow(|st| crate::availability::any(st.rows.iter().map(|r| r.avail)));
+    let cloud = !drives && ST.with_borrow(|st| crate::status::any(st.rows.iter().map(|r| r.avail)));
     if !cloud { min[3] = 0; }
     let old = SelectObject(dc, f_reg as HGDIOBJ);
     let mut fit = |k: usize, s: &str| {
@@ -227,7 +227,10 @@ pub unsafe fn measure_columns(list: HWND, keep: bool) {
         // from the format and the largest number, even after 2,000 subfolders.
         if !drives {
             for example in ["1024 KB", "1024.0 MB", "9999.99 GB"] { fit(2, example); }
-            if cloud { for ex in [crate::availability::ONLINE, crate::availability::LOCAL, crate::availability::ALWAYS] { fit(3, crate::availability::text(ex)); } }
+            if cloud {
+                if crate::status_opts::cloud_on() { for ex in [crate::availability::ONLINE, crate::availability::LOCAL, crate::availability::ALWAYS] { fit(3, crate::availability::text(ex)); } }
+                if crate::status_opts::git_on() { for ex in [crate::status::GIT_CONFLICT, crate::status::GIT_DELETED, crate::status::GIT_MODIFIED, crate::status::GIT_RENAMED, crate::status::GIT_STAGED, crate::status::GIT_UNTRACKED] { fit(3, crate::status::git_text(ex)); } }
+            }
             if let Some(size) = st.rows.iter().filter(|r| !r.hdr && r.size != SIZE_UNKNOWN).map(|r| r.size).max() {
                 fit(2, &size_text(size));
             }
@@ -295,7 +298,7 @@ pub fn drive_columns(list: HWND, drives: bool) {
     let date = tr!("rust_explorer.date_modified_4");
     let size = tr!("rust_explorer.size_3");
     let cap = tr!("rust_explorer.capacity");
-    for (i, txt) in [(1, if drives { free_label() } else if recent() { opened_label() } else { date }), (3, if drives { cap } else { size }), (4, crate::availability::header(drives))] {
+    for (i, txt) in [(1, if drives { free_label() } else if recent() { opened_label() } else { date }), (3, if drives { cap } else { size }), (4, crate::status::header(drives))] {
         let mut text = w(txt);
         let col = LVCOLUMNW { mask: LVCF_TEXT, pszText: text.as_mut_ptr(), ..Default::default() };
         put(list, LVM_SETCOLUMNW, i, &col as *const _ as isize);

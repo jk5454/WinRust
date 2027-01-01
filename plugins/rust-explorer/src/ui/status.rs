@@ -88,7 +88,7 @@ pub unsafe fn paint_status(h: HWND) {
             tr!("rust_explorer.date"),
             tr!("rust_explorer.type_3"),
             tr!("rust_explorer.size_3"),
-            crate::availability::label(),
+            crate::status::label(),
             crate::sort_extra::created_label(),
             crate::sort_extra::duration_label(),
         ][SORT_COL.load(Relaxed).min(6)];

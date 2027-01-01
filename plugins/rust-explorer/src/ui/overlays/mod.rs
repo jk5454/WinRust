@@ -160,11 +160,11 @@ pub(crate) unsafe fn draw_link_arrows_for(list: HWND, dc: HDC, cr: RECT, clip: R
     }
     let spacing = compact::cur();
     for &i in items {
-        let Some((dir, name, link, path, has_picture)) = ST.with(|c| c.try_borrow().ok().and_then(|st| {
+        let Some((dir, name, link, path, has_picture, avail)) = ST.with(|c| c.try_borrow().ok().and_then(|st| {
             let r = st.rows.get(i)?;
             if r.hdr || (this_pc(&st.dir) && !searching()) { return None; }
             let thumbs = st.thumbs && !viewmode::compact_icon() && !icons_only::on();
-            Some((st.dir.clone(), r.name.clone(), crate::desk_arrow::is_shortcut_name(&r.name), crate::exact::row_path(&st.dir, &r.name), thumbs && r.thumb >= 0))
+            Some((st.dir.clone(), r.name.clone(), crate::desk_arrow::is_shortcut_name(&r.name), crate::exact::row_path(&st.dir, &r.name), thumbs && r.thumb >= 0, r.avail))
         })) else { continue; };
         let at = if details {
             let mut r = RECT { left: LVIR_BOUNDS as i32, ..std::mem::zeroed() };
@@ -191,6 +191,7 @@ pub(crate) unsafe fn draw_link_arrows_for(list: HWND, dc: HDC, cr: RECT, clip: R
         if needs_arrow_fallback(link, shell_drawn) {
             crate::desk_arrow::draw_overlay(dc, x, y, px);
         }
+        super::status_badges::draw(dc, x, y, px, avail, shell_drawn);
     }
 }
 

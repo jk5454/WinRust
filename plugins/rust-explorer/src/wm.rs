@@ -59,7 +59,8 @@ pub(crate) const WM_SIZE_OPTIONS: u32 = WM_APP + 57; // another Explorer window 
 pub(crate) const WM_SIZE_RESULTS: u32 = WM_APP + 58; // a batch of folder sizes is ready for this generation
 pub(crate) const WM_SHELL_BADGES: u32 = WM_APP + 59; // shell associations or overlay images changed: drop badge caches
 pub(crate) const WM_PORTABLE_DEVICES: u32 = WM_APP + 60; // background portable device scan -> UI: wp = Box<(u32, Vec<PortableDevice>, Vec<(PathBuf, PortablePidl)>)>
-pub(crate) const WM_NAV_TREE: u32 = WM_APP + 61; // background nav-tree child scan -> UI: wp = Box<(u32, String, Vec<PathBuf>)>
+pub(crate) const WM_NAV_TREE: u32 = WM_APP + 61;
+pub(crate) const WM_GIT: u32 = WM_APP + 62; // Git status worker -> UI: cached states are ready // background nav-tree child scan -> UI: wp = Box<(u32, String, Vec<PathBuf>)>
 
 /// Typed handle for a `WM_APP` message whose `WPARAM` carries an owned `Box<T>`.
 pub(crate) struct Msg<T> {

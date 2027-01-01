@@ -79,7 +79,7 @@ pub(crate) fn sort_rows(rows: &mut [Row], col: usize, asc: bool, by: Option<Grou
         1 => sort_by(rows, asc, |r| r.shown_time()),
         2 => sort_by(rows, asc, |r| type_key(&r.name, r.dir)),
         3 => sort_by(rows, asc, |r| if r.size == SIZE_UNKNOWN { 0 } else { r.size }),
-        4 => sort_by(rows, asc, |r| r.avail),
+        4 => sort_by(rows, asc, |r| status::sort_key(r.avail)),
         5 => sort_by(rows, asc, |r| r.created),
         6 => sort_by(rows, asc, |r| r.duration.unwrap_or(0)),
         _ => {}

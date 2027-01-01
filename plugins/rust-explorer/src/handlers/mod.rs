@@ -77,7 +77,7 @@ pub(super) unsafe fn on_create(h: HWND) -> LRESULT {
             col(list, 1, tr!("rust_explorer.date_modified_4"), ui::sc(160));
             col(list, 2, tr!("rust_explorer.type_3"), ui::sc(140));
             col(list, 3, tr!("rust_explorer.size_3"), ui::sc(96));
-            col(list, 4, crate::availability::label(), ui::sc(160));
+            col(list, 4, crate::status::label(), ui::sc(160));
             ui::style_browser_list(list, edit);
             if single_click() { put(list, LVM_SETEXTENDEDLISTVIEWSTYLE, LVS_EX_ONECLICKACTIVATE as usize, LVS_EX_ONECLICKACTIVATE as isize); }
             preview::attach(list);
@@ -155,6 +155,9 @@ pub(super) unsafe fn on_ui(h: HWND, wp: WPARAM, lp: LPARAM) -> LRESULT {
             20 if ui::nav_path(lp as usize).is_some_and(|p| p.as_os_str() == ui::SAVENET) => { if let Some(p) = ui::place_to_save() { edit_pin(h, &p, pins::Action::Pin); } }
             20 if ui::nav_path(lp as usize).is_some_and(|p| p.as_os_str() == ui::RECENT) => show_recent(h),
             20 if ui::nav_path(lp as usize).is_some_and(|p| p.as_os_str() == ui::FAVORITES) => labels::flip_folded(),
+            20 if ui::nav_path(lp as usize).is_some_and(|p| ui::is_shellns(&p)) => {
+                if let Some(c) = ui::nav_path(lp as usize).as_deref().and_then(ui::shellns_clsid) { navigate::open_shellns(&c); }
+            }
             20 => { if let Some(p) = ui::nav_path(lp as usize) { if is_bin(&p) { activate(h, p, true); } else { open_path(h, p); } } } // a folder in the left pane
             23 => bg_menu(h, None), // the folder menu: a long list leaves no empty spot to right-click (#320)
             24 => new_menu(h, ui::new_menu_anchor()), // the New button's drop-down

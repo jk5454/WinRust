@@ -36,7 +36,10 @@ mod classic; // the desktop hands Explorer's own folder windows (explorer.exe /s
 mod menu; // the folder's own menu, painted in our colours
 mod item_tip; // full-filename and metadata hover tooltip for list items
 mod preview; // the picture next to the pointer over pictures and videos
-mod availability; // "Availability status" column of cloud files (Cloud Files API placeholders)
+mod availability; // Cloud Files API placeholder detection
+mod status; // one unified Status column: cloud availability + Git worktree state
+mod status_opts; // global switches shared with rust-settings
+mod git_status; // asynchronous Git working-tree state for the current folder
 mod sort_extra; // extra sort options: Date created and Length (#4993)
 mod copy_conflicts;
 mod task_dialog; mod checksum; // "SHA-256 checksum" of a file, compared with the one on the clipboard
@@ -152,7 +155,7 @@ fn main() {
     unsafe {
         // DPI awareness is declared in the manifest. The screen DPI is just the startup default.
         ui::init_scale();
-        ui::gdiplus_start(); ownstyle::load(); icons_only::reload(); hide_ext::reload(); desk_arrow::reload(); date_format::reload();
+        ui::gdiplus_start(); ownstyle::load(); icons_only::reload(); hide_ext::reload(); desk_arrow::reload(); date_format::reload(); status_opts::reload();
         ui::dark_mode();
         InitCommonControlsEx(&INITCOMMONCONTROLSEX { dwSize: size_of::<INITCOMMONCONTROLSEX>() as u32, dwICC: ICC_LISTVIEW_CLASSES });
         if bin { sh::init(); return recycle::run(); } // OLE: for dragging out

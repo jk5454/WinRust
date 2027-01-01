@@ -235,8 +235,13 @@ pub const MAPDRIVE: &str = "::mapdrive";
 pub const FAVORITES: &str = "::favorites";
 /// Rows below "Favorites"; no other row has this glyph.
 pub(crate) const FAVORITE_GLYPH: &str = "\u{E735}";
+/// Virtual cloud/shell namespace row: path is `::shellns:{CLSID}`, opened through the shell's own default action.
+pub const SHELLNS_PREFIX: &str = "::shellns:";
+pub fn is_shellns(p: &Path) -> bool { p.to_string_lossy().starts_with(SHELLNS_PREFIX) }
+pub fn shellns_clsid(p: &Path) -> Option<String> { p.to_string_lossy().strip_prefix(SHELLNS_PREFIX).map(str::to_string) }
+
 /// A row of the pane that is no folder: nothing can be dropped on it and it has no menu.
-pub fn command_row(p: &Path) -> bool { p.as_os_str() == MAPDRIVE || p.as_os_str() == SAVENET || p.as_os_str() == RECENT || p.as_os_str() == FAVORITES }
+pub fn command_row(p: &Path) -> bool { p.as_os_str() == MAPDRIVE || p.as_os_str() == SAVENET || p.as_os_str() == RECENT || p.as_os_str() == FAVORITES || is_shellns(p) }
 
 /// Whether a left-pane row can be opened in a new tab (middle click): section headings, command rows and Recycle Bin cannot.
 pub(crate) fn can_open_nav_in_tab(p: &Path) -> bool {

@@ -3,8 +3,17 @@ use super::*;
 use std::cell::{Cell, RefCell};
 use std::path::Path;
 
+mod cloud;
 mod onedrive;
-pub use onedrive::roots as onedrive_roots;
+
+/// OneDrive's roots plus other registered local sync roots (Nutstore, ...).
+pub fn onedrive_roots() -> Vec<PathBuf> {
+    let mut roots = onedrive::roots();
+    for p in cloud::local_roots() {
+        if !roots.iter().any(|q| pins::same_path(q, &p)) { roots.push(p); }
+    }
+    roots
+}
 
 // ---------- navigation pane (left): quick access folders and the drives, like Explorer's ----------
 
@@ -159,7 +168,16 @@ pub(crate) fn drag_gap(y: i32, range: std::ops::Range<usize>) -> usize {
 pub(crate) fn quick_rows() -> (Vec<NavItem>, usize) {
     KNOWN_FOLDERS.with(|cell| {
         let folders = cell.get_or_init(pins::known_folders);
-        quick_rows_for(pins::load(folders), folders, &onedrive_roots(), onedrive_hidden())
+        let (mut rows, count) = quick_rows_for(pins::load(folders), folders, &onedrive_roots(), onedrive_hidden());
+        if !onedrive_hidden() {
+            for (title, pseudo) in cloud::namespace_entries() {
+                let path = PathBuf::from(&pseudo);
+                if !rows.iter().any(|it| it.path == path) {
+                    rows.push(NavItem { title, path, glyph: ONEDRIVE_GLYPH, cap: None, sec: None, depth: 0 });
+                }
+            }
+        }
+        (rows, count)
     })
 }
 
@@ -185,7 +203,7 @@ fn quick_rows_for(paths: Vec<PathBuf>, folders: &[pins::KnownFolder], roots: &[P
 }
 
 fn cloud_row(path: PathBuf, registered: &Path) -> NavItem {
-    let title = pins::title(registered, &[]);
+    let title = cloud::display_name(registered).unwrap_or_else(|| pins::title(registered, &[]));
     NavItem { title, path, glyph: ONEDRIVE_GLYPH, cap: None, sec: None, depth: 0 }
 }
 
