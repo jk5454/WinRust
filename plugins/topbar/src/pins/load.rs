@@ -161,15 +161,26 @@ pub(super) fn write_pins_log() {
     let _ = with_user_rights(|| std::fs::write(appdata_file(r"topbar-taskband\pins.log"), log));
 }
 
-/// Pinned apps (the .lnk files Windows keeps for the taskbar) with their target exe. Their icons arrive from the icon
-/// workers (`pins::icons`): the shell's first icon extraction after sign-in can take seconds, and waiting for it here
-/// kept the bar's windows (and its tray host) from coming up on a cold boot. An icon a pin already has stays.
-pub(crate) unsafe fn load_pins() {
-    let Some(appdata) = std::env::var_os("APPDATA") else { return };
+/// The user's pins as one pass reads them: pins without icons (the icon workers fill them in), the file manager
+/// replacement that belongs to them, and whether the File Explorer pin is suppressed.
+pub(super) struct Snapshot {
+    pins: Vec<Pin>,
+    replacement: Option<PathBuf>,
+    suppressed: bool,
+}
+
+/// A snapshot handed from the reading thread to the UI thread. `Send` because the pins carry no icon yet (their only
+/// raw field is a null HICON), and nothing touches them before the UI thread installs the list.
+struct Handoff(Snapshot);
+unsafe impl Send for Handoff {}
+
+static LOADED: Mutex<Option<Handoff>> = Mutex::new(None);
+
+/// Reads the pin folder, the Taskbar's own list and every shortcut, without touching `PINS`. The COM shortcut parsing
+/// is slow right after sign-in (seconds on a cold machine), so startup runs this on a worker; see [`start_load`].
+unsafe fn collect_pins() -> Option<Snapshot> {
+    let appdata = std::env::var_os("APPDATA")?;
     let replacement = i18n::replacement_file_manager();
-    file_manager::set_replacement(replacement.clone());
-    let old: Vec<(Vec<u16>, String, HICON)> = PINS.with_borrow_mut(|pins| pins.drain(..).map(|p| (p.lnk, p.target, p.icon)).collect());
-    super::icons::reset(); // what an earlier pass queued or left in flight belongs to the old pins
     let dir = PathBuf::from(appdata).join(r"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar");
     let mut files: Vec<_> = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk"))).collect();
     files.sort();
@@ -190,9 +201,16 @@ pub(crate) unsafe fn load_pins() {
     let order: Vec<String> = std::fs::read_to_string(pin_order_file()).unwrap_or_default().lines().map(|l| l.to_lowercase()).collect();
     let files = arrange_pins(files, |f| pin_key(&wide(&f.to_string_lossy())), &fav, &order);
     let suppressed = std::fs::read_to_string(unpinned_file()).unwrap_or_default().lines().any(|s| s == file_manager::UNPINNED);
-    let mut pins = load_pin_files_with(files, replacement.as_deref(), suppressed, false);
-    let mut old = old;
-    for p in pins.iter_mut() {
+    let pins = load_pin_files_with(files, replacement.as_deref(), suppressed, false);
+    Some(Snapshot { pins, replacement, suppressed })
+}
+
+/// Installs a snapshot on the UI thread: unchanged pins keep their icons, missing ones are queued for the icon workers.
+unsafe fn install_pins(mut snapshot: Snapshot) {
+    file_manager::set_replacement(snapshot.replacement.take());
+    let mut old: Vec<(Vec<u16>, String, HICON)> = PINS.with_borrow_mut(|pins| pins.drain(..).map(|p| (p.lnk, p.target, p.icon)).collect());
+    super::icons::reset(); // what an earlier pass queued or left in flight belongs to the old pins
+    for p in snapshot.pins.iter_mut() {
         if let Some(i) = old.iter().position(|(lnk, target, _)| *lnk == p.lnk && *target == p.target) {
             p.icon = old.swap_remove(i).2;
         }
@@ -200,10 +218,11 @@ pub(crate) unsafe fn load_pins() {
     for (_, _, icon) in old {
         if !icon.is_null() { DestroyIcon(icon); }
     }
-    for p in pins.iter().filter(|p| p.icon.is_null()) {
+    for p in snapshot.pins.iter().filter(|p| p.icon.is_null()) {
         super::icons::request(p.lnk.clone(), p.target.clone());
     }
-    PINS.set(pins);
+    let suppressed = snapshot.suppressed;
+    PINS.set(snapshot.pins);
     write_pins_log();
     // once: a File Explorer pin for a new install, unless the user's original pin already fills that slot
     let marker = appdata_file("topbar-explorer-pin.txt");
@@ -213,6 +232,52 @@ pub(crate) unsafe fn load_pins() {
         }
         let _ = with_user_rights(|| std::fs::write(marker, "1"));
     }
+}
+
+/// Pinned apps (the .lnk files Windows keeps for the taskbar) with their target exe. Their icons arrive from the icon
+/// workers (`pins::icons`): the shell's first icon extraction after sign-in can take seconds, and waiting for it here
+/// kept the bar's windows (and its tray host) from coming up on a cold boot. An icon a pin already has stays.
+pub(crate) unsafe fn load_pins() {
+    if let Some(snapshot) = collect_pins() {
+        install_pins(snapshot);
+    }
+}
+
+/// Startup: reads the pins on a worker thread (shortcut parsing through the shell costs seconds right after sign-in) and
+/// lets `PINS_LOADED` install them. The file manager replacement is set here already, so a window refresh before the pins
+/// arrive does not take the synchronous `load_pins` path.
+pub(crate) fn start_load() {
+    file_manager::set_replacement(i18n::replacement_file_manager());
+    let started = crate::shared::spawn(|| unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        if let Some(snapshot) = collect_pins() {
+            *LOADED.lock().unwrap_or_else(|e| e.into_inner()) = Some(Handoff(snapshot));
+            let bar = BAR.load(Relaxed) as HWND;
+            if !bar.is_null() { PostMessageW(bar, crate::PINS_LOADED, 0, 0); }
+        }
+    });
+    if !started {
+        unsafe { load_pins() }; // no thread to read them: read them here as before
+    }
+}
+
+/// Pins read before the bar stored its handle: post the message the worker could not post itself.
+pub(crate) fn post_loaded_if_ready(hwnd: HWND) {
+    if LOADED.lock().unwrap_or_else(|e| e.into_inner()).is_some() && !hwnd.is_null() {
+        unsafe { PostMessageW(hwnd, crate::PINS_LOADED, 0, 0) };
+    }
+}
+
+/// `PINS_LOADED`: installs the pins the startup worker read, then redraws the bar. True when pins were installed.
+pub(crate) unsafe fn install_loaded(hwnd: HWND) -> bool {
+    let Some(Handoff(snapshot)) = LOADED.lock().unwrap_or_else(|e| e.into_inner()).take() else { return false };
+    install_pins(snapshot);
+    crate::mac::forget_icons();
+    crate::icon_contrast::clear_cache();
+    crate::buttons::refresh_buttons();
+    if !hwnd.is_null() { InvalidateRect(hwnd, null(), 0); }
+    crate::second::invalidate();
+    true
 }
 
 #[cfg(test)]

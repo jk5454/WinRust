@@ -194,8 +194,8 @@ pub(super) fn run() {
         // our own list once the user moved an icon; before that, what Windows 11 shows on its taskbar
         SHOWN.set(std::fs::read_to_string(appdata_file("topbar-tray.txt")).ok().map(|s| s.lines().map(str::to_string).collect()).or_else(windows_promoted));
         boot_trace::mark("run: tray preferences");
-        load_pins();
-        boot_trace::mark("run: load_pins");
+        pins::start_load(); // shortcut parsing and icons are slow right after sign-in: read them on a worker (PINS_LOADED)
+        boot_trace::mark("run: pins started");
         pins::seed(); // the pin folder watcher starts from what was just loaded
         fly::init(GetModuleHandleW(null()));
         boot_trace::mark("run: fly init");
@@ -217,6 +217,7 @@ pub(super) fn run() {
         register_bar_msgs(hwnd); // explorer restarted (it runs unelevated) and WinRust Settings Bar settings IPC
         drop_target::install(hwnd); // OLE drops: a file on an app's button opens with it; WM_DROPFILES stays as well
         ChangeWindowMessageFilterEx(hwnd, WM_COPYDATA, MSGFLT_ALLOW, null_mut());
+        boot_trace::mark("run: bar messages ready");
         let fc = wide("topbar_trayfly");
         RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(fly_proc), hInstance: hi, hCursor: LoadCursorW(null_mut(), IDC_ARROW), lpszClassName: fc.as_ptr(), ..zeroed() });
         TRAYFLY.set(CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_LAYERED, fc.as_ptr(), null(), WS_POPUP, 0, 0, 1, 1, null_mut(), null_mut(), hi, null()));
@@ -240,18 +241,24 @@ pub(super) fn run() {
         // window events for the shell (minimize target, HSHELL_FLASH): also next to explorer, whose taskbar we hide
         RegisterShellHookWindow(hwnd);
         hide_taskbar();
+        boot_trace::mark("run: appbar and shell hook");
         lang::init(hwnd); refresh_lang();
+        boot_trace::mark("run: lang");
         listen_unlock(hwnd);
         place(hwnd);
+        boot_trace::mark("run: placed");
         tiler::load(); refresh(); // the tiler first: before the first look at the windows
+        boot_trace::mark("run: tiler refresh");
         update_remote_fg(GetForegroundWindow());
         quick::refresh();
+        boot_trace::mark("run: quick refresh");
         system_theme::sync(); announce(); // sync SystemUsesLightTheme before apps re-add their tray icons
         boot_trace::mark("run: style sync and announce");
         fly::read_mixer_ahead(); // the first opening of the sound panel has its list
         SetTimer(hwnd, 1, 1000, None); // status poll; windows come from win_event
         lang::sync_poll_rate(hwnd); // arm LANG_TIMER only for a Chinese/Japanese IME or active elevated drag
         BAR.store(hwnd as isize, Relaxed);
+        boot_trace::mark("run: BAR stored");
         refresh_rtaskmgr_installed();
         touchpad::start(hwnd); // the three-finger swipes Explorer cannot do (or does with its own switcher) without its taskbar
         i18n::shortcuts::allow_broadcast(hwnd as _); // the bar may run elevated, rust-shortcuts does not
@@ -309,6 +316,7 @@ pub(super) fn run() {
         // instruction away. Now release rs-shell's Run/RunOnce/Startup entries (TRAY_READY_EVENT), so tray apps can
         // register their icons immediately; TaskbarCreated was announced above for anything started earlier.
         crate::pins::icons::post_if_ready(hwnd); // pin icons that finished before the bar stored its handle above
+        crate::pins::post_loaded_if_ready(hwnd); // pins read before the bar stored its handle above
         crate::tray::signal_tray_ready();
         boot_trace::mark("run: tray ready signalled");
         let mut m: MSG = zeroed();

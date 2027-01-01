@@ -12,7 +12,7 @@ pub(crate) mod icons; // pin icons rendered off the UI thread (a cold shell's fi
 mod load;
 mod store;
 pub(crate) use store::{pin_store_app, store_window_id};
-pub(crate) use load::{key_line, load_pins};
+pub(crate) use load::{key_line, load_pins, start_load, install_loaded, post_loaded_if_ready};
 mod watch;
 pub(crate) use watch::{rescan_if_changed, seed};
 use load::{unpinned_file, real_dir};
