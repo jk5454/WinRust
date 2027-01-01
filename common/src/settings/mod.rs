@@ -8,6 +8,9 @@ mod tray;
 /// WinRust created this volatile marker to suppress an autostart pass.
 pub const AUTOSTART_SUPPRESSED: &str = "WinRustSuppressed";
 
+/// Manual-reset event signalled by topbar once its tray host (`WinRustTrayHost` + `Shell_TrayWnd`) exists.
+pub const TRAY_READY_EVENT: &str = r"Local\WinRust-TrayReady";
+
 pub use explorer::{
     ensure_explorer_shell, explorer_comes, explorer_is_logon_shell, explorer_lent, explorer_ready, explorer_shell,
     mark_autostart_done, suppress_runtime_run, wait_for_explorer,

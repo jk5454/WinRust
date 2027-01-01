@@ -237,18 +237,48 @@ pub(crate) fn run_shell() {
     if desktop.exists() && !desktop_up() { let ok = winrust_common::launch::executable_args(&desktop, &["--desktop"]); log(&format!("desktop spawn (user token) -> {ok}")); }
     // The bar and its tray host must be up before the Run entries: like on Explorer, a tray app started earlier
     // (Windows Security's SecurityHealthSystray) fails to add its icon and exits without one.
+    // The bar signals `TRAY_READY_EVENT` once both host windows exist (the native ordering, no fixed sleep). Create the
+    // manual-reset event first so an early topbar opens and signals this same object; an older topbar is still handled
+    // by the window check, and if topbar never starts we do not stall sign-in on it.
+    let ev = unsafe {
+        use windows_sys::Win32::System::Threading::CreateEventW;
+        CreateEventW(std::ptr::null(), 1, 0, wide(winrust_common::settings::TRAY_READY_EVENT).as_ptr())
+    };
     // Prefer the installed task, just like overlay mode. User-mode installs fall back to a direct launch.
     crate::overlay_boot::start_topbar_fast();
     let hotkeys = find_exe("reshell.exe"); // lives in topbar's folder, not ours
     if hotkeys.exists() { log(&format!("reshell spawn -> {:?}", quiet(&hotkeys).spawn().map(|_| ()))); }
-    // Wait for the bar and its tray host before dismissing the Winlogon logon screen or starting Run entries. Cold
-    // sign-in can take over 10 s (font/icon loading and antivirus scanning of the bar), and a tray app started before
-    // the host exists (Windows Security's SecurityHealthSystray) fails to add its icon and exits.
     let wait_start = Instant::now();
-    while wait_start.elapsed() < Duration::from_secs(30) && !tray_ready() {
-        thread::sleep(Duration::from_millis(100));
+    let (mut signalled, mut retries, mut missing_since, mut last_report) = (false, 0u8, None::<Instant>, Duration::ZERO);
+    loop {
+        if !ev.is_null() {
+            use windows_sys::Win32::System::Threading::WaitForSingleObject;
+            if unsafe { WaitForSingleObject(ev, 50) } == 0 { signalled = true; break; }
+        } else {
+            thread::sleep(Duration::from_millis(50));
+        }
+        if tray_ready() { break; } // older topbar without the event: fall back to the windows
+        if bar_running() {
+            missing_since = None;
+        } else {
+            let since = *missing_since.get_or_insert_with(Instant::now);
+            if since.elapsed() >= Duration::from_secs(2) {
+                if retries == 0 {
+                    retries = 1;
+                    log("topbar not running yet: starting it again");
+                    crate::overlay_boot::start_topbar_fast();
+                    missing_since = None;
+                } else { break; } // topbar failed: do not hold sign-in
+            }
+        }
+        if last_report.is_zero() || wait_start.elapsed() >= last_report + Duration::from_secs(5) {
+            last_report = wait_start.elapsed();
+            log(&format!("waiting for tray host: bar={} shell_tray={} topbar_running={} after {:?}", bar_up(), shell_tray_up(), bar_running(), wait_start.elapsed()));
+        }
+        if wait_start.elapsed() >= Duration::from_secs(15) { break; } // safety net for a hung topbar
     }
-    log(&format!("tray ready={} bar={} shell_tray={} after {:?}", tray_ready(), bar_up(), shell_tray_up(), wait_start.elapsed()));
+    if !ev.is_null() { unsafe { windows_sys::Win32::Foundation::CloseHandle(ev); } }
+    log(&format!("tray ready={} event={} bar={} shell_tray={} after {:?}", tray_ready(), signalled, bar_up(), shell_tray_up(), wait_start.elapsed()));
     if !claim_autostart().handled {
         let list = autostart();
         log(&format!("autostart: {} entries", list.len()));

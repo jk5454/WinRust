@@ -65,6 +65,24 @@ pub(crate) const SHELL_TRAY_CLASS: &str = "Shell_TrayWnd";
 
 /// Our own host window (hidden, topmost): apps reach it through the compatibility `Shell_TrayWnd` window, which runs
 /// the same window procedure.
+/// Tells rs-shell (and any other waiter) that the tray host windows are ready; manual-reset named event.
+pub(super) fn signal_tray_ready() {
+    use windows_sys::Win32::System::Threading::{CreateEventW, OpenEventW, SetEvent};
+    use std::sync::atomic::AtomicIsize;
+    static HELD: AtomicIsize = AtomicIsize::new(0);
+    let name = wide(winrust_common::settings::TRAY_READY_EVENT);
+    let h = unsafe {
+        let mut h = OpenEventW(0x0002 /* EVENT_MODIFY_STATE */, 0, name.as_ptr());
+        if h.is_null() { h = CreateEventW(std::ptr::null(), 1, 0, name.as_ptr()); }
+        if !h.is_null() { SetEvent(h); }
+        h
+    };
+    if !h.is_null() {
+        let old = HELD.swap(h as isize, Relaxed);
+        if old != 0 { unsafe { windows_sys::Win32::Foundation::CloseHandle(old as _) }; }
+    }
+}
+
 pub(super) unsafe fn create_host() {
     let (hi, tc) = (GetModuleHandleW(null()), wide(HOST_CLASS));
     RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(tray_proc), hInstance: hi, lpszClassName: tc.as_ptr(), ..zeroed() }); // again after explorer_gone: fails, the class stays
@@ -81,6 +99,7 @@ pub(super) unsafe fn create_host() {
     // carries it (see ensure_compat). Without it HrInit failed (E_NOTIMPL) for every app while the bar ran.
     SetPropW(host, wide("TaskbandHWND").as_ptr(), host);
     ensure_compat();
+    if !COMPAT.get().is_null() { signal_tray_ready(); }
 }
 
 /// The bar may run elevated while apps and explorer do not; UIPI would drop their messages (icon data and QUNS 0x4EF).
@@ -121,6 +140,7 @@ unsafe fn ensure_compat() {
     // ITaskbarList::HrInit reads the task band from this property of the first Shell_TrayWnd: DeleteTab / AddTab then
     // come to the host (tray_proc).
     SetPropW(compat, wide("TaskbandHWND").as_ptr(), HOST.get());
+    signal_tray_ready();
 }
 
 /// Destroys both tray host windows (own-class host and the `Shell_TrayWnd` compatibility window). True when a host existed.
