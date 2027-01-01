@@ -37,6 +37,7 @@ mod menu; // the folder's own menu, painted in our colours
 mod item_tip; // full-filename and metadata hover tooltip for list items
 mod preview; // the picture next to the pointer over pictures and videos
 mod availability; // Cloud Files API placeholder detection
+mod boot_trace; // phase timings of the desktop's start (rust-explorer-desktop.log)
 mod status; // one unified Status column: cloud availability + Git worktree state
 mod status_opts; // global switches shared with rust-settings
 mod git_status; // asynchronous Git working-tree state for the current folder
@@ -115,6 +116,9 @@ mod desk;
 fn main() {
     runtime_guard::install();
     availability::expose_placeholders(); // before any listing reads attributes: cloud placeholders are disguised by default
+    if winrust_common::launch::args().nth(1).as_deref() == Some("--desktop") {
+        boot_trace::begin("main");
+    }
     if winrust_common::launch::args().nth(1).as_deref() == Some("--settings") {
         return winrust_common::settings::open_and_wait(&winrust_common::launch::args().nth(2).unwrap_or_default());
     }
@@ -183,8 +187,10 @@ fn main() {
             RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(desk::workerw_proc), hInstance: inst, lpszClassName: w("WorkerW").as_ptr(), ..std::mem::zeroed() });
             RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(desk::defview_proc), hInstance: inst, lpszClassName: w("SHELLDLL_DefView").as_ptr(), ..std::mem::zeroed() });
             let (vx, vy, vw, vh) = virt(); // every monitor: the wallpaper reaches the secondary ones too (#67)
+            boot_trace::mark("desktop: before CreateWindowExW");
             let d = CreateWindowExW(WS_EX_TOOLWINDOW, pm.as_ptr(), w("rs-desktop").as_ptr(), desk::DESKTOP_STYLE, vx, vy, vw, vh, 0 as _, 0 as _, inst, ptr::null());
             SetWindowPos(d, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            boot_trace::mark("desktop: window shown");
             ptr::null_mut()
         } else {
             shellbags::warmup();

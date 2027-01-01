@@ -17,6 +17,7 @@ thread_local! { static TYPED: std::cell::Cell<Option<std::time::Instant>> = cons
 thread_local! { static RETRY: std::cell::RefCell<Option<(usize, String, String)>> = const { std::cell::RefCell::new(None) }; } // a rename refused for bad characters: (row, name it was for, typed text) to reopen the editor on (#683)
 
 pub(super) unsafe fn on_create(h: HWND) -> LRESULT {
+        if desk() { boot_trace::mark("on_create: start"); }
         ui::set_dpi(ui::window_dpi(desk(), GetDpiForWindow(h), ui::dpi_default()));
         let inst = GetModuleHandleW(ptr::null());
         labels::reload(); desk_arrow::allow_broadcast(h); // before the pane and the tabs are painted
@@ -51,11 +52,13 @@ pub(super) unsafe fn on_create(h: HWND) -> LRESULT {
             put(list, LVM_SETTEXTCOLOR, 0, 0x00FF_FFFF);
             desk_alpha::attach(list);
             reload_wall();
+            if desk() { boot_trace::mark("on_create: wallpaper"); }
             // like explorer's desktop: wallpaper apps look for a SHELLDLL_DefView under Progman
             CreateWindowExW(WS_EX_LAYERED, w("SHELLDLL_DefView").as_ptr(), ptr::null(), WS_CHILD, 0, 0, 0, 0, h, 0 as _, inst, ptr::null());
             watch_desktop(h as isize);
             fences::start_hang_watchdog(h as isize); // dumps the process if the UI thread ever hangs
             fences::load_and_show(h); // the saved fences appear with the desktop
+            if desk() { boot_trace::mark("on_create: fences"); }
             slideshow::start();
             SetTimer(h, 7, 2000, None); // live wallpaper on / off (desk::check_live)
         } else {
@@ -107,12 +110,15 @@ pub(super) unsafe fn on_create(h: HWND) -> LRESULT {
         // OLE finds the parent through transparent list margins or the live desktop wallpaper.
         let _ = sh::register_drop(h as _, h as isize);
         if desk() {
+            boot_trace::mark("on_create: before icon rows");
             load(h, sh::desktop_dirs().into_iter().next().unwrap_or_default());
+            boot_trace::mark("on_create: icon rows loaded");
             use windows::Win32::UI::Shell::{FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Music, FOLDERID_Pictures, FOLDERID_Videos};
             let mut dirs: Vec<PathBuf> = [&FOLDERID_Desktop, &FOLDERID_Downloads, &FOLDERID_Documents, &FOLDERID_Pictures, &FOLDERID_Music, &FOLDERID_Videos].iter().filter_map(|id| sh::known_dir(id)).collect();
             dirs.extend(pins::load(&[]));
             shellwin::register_resident(&dirs);
             classic::start(h);
+            boot_trace::mark("on_create: done");
         } else {
             listing::start(h);
         }
