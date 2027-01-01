@@ -52,7 +52,7 @@ pub(crate) fn rx_install() -> Result<(), String> {
             reg_add_str(&c, "", &format!("\"{}\" \"%1\"", fm.display()))?;
             reg_add_str(&c, "DelegateExecute", "")?;
         }
-        let task_ok = register_shell_launch(sid, &sh, first_setup)?;
+        let (task_ok, shell_set) = register_shell_launch(sid, &sh, first_setup)?;
         if first_setup || has_snapshot {
             trim_write(AUTO_RESTART_SHELL.target, 0)?;
         } else {
@@ -63,7 +63,7 @@ pub(crate) fn rx_install() -> Result<(), String> {
             apply_service_trim();
             remove_dword(RX_SETUP_PENDING)?;
         }
-        launch_installed_overlay(&fm, &sh, task_ok);
+        launch_installed_shell(&fm, &sh, task_ok, shell_set);
         Ok(())
     });
     // An update that failed after the overlay was stopped (the antivirus took the new rs-shell.exe, a registry write was
@@ -97,7 +97,7 @@ fn backup_folder_bindings(sid: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn register_shell_launch(sid: &str, sh: &Path, first_setup: bool) -> Result<bool, String> {
+fn register_shell_launch(sid: &str, sh: &Path, first_setup: bool) -> Result<(bool, bool), String> {
     let run_key = i18n::reg::for_user(RUN_KEY, sid);
     let switch_key = i18n::reg::for_user(RX_SWITCH, sid);
     // on by default, but an update keeps the user's choice: turning it off in the gear menu must survive a reinstall
@@ -139,10 +139,27 @@ fn register_shell_launch(sid: &str, sh: &Path, first_setup: bool) -> Result<bool
     } else if !want_shell {
         j.give_back()?;
     }
-    Ok(task_ok)
+    Ok((task_ok, shell_set))
 }
 
-fn launch_installed_overlay(fm: &Path, sh: &Path, task_ok: bool) {
+/// How the live session must be handed back to `rs-shell` after its running exe was replaced.
+/// `rs-shell --overlay` intentionally refuses to start when `HKCU\...\Winlogon\Shell` is already rs-shell (to avoid
+/// racing the logon shell), so an update in shell mode must start plain `rs-shell` (no arguments) instead.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LiveLaunch { Overlay, ShellMode, None }
+
+fn live_launch_after_install(shell_set: bool, explorer_is_shell: bool) -> LiveLaunch {
+    if !shell_set {
+        LiveLaunch::Overlay
+    } else if explorer_is_shell {
+        // Explorer still owns this session (Winlogon\Shell applies at next sign-in); do not start a second shell over it.
+        LiveLaunch::None
+    } else {
+        LiveLaunch::ShellMode
+    }
+}
+
+fn launch_installed_shell(fm: &Path, sh: &Path, task_ok: bool, shell_set: bool) {
     // the bar's Start panel and the search list Start Menu shortcuts only: without one rust-explorer has no entry (and no icon) there
     soft(tr!("installer.start_menu_shortcut_rust_explorer_was_no"), shortcut(&start_lnk("Rust Explorer"), fm, ""));
     // Start rs-shell --overlay for the current live session using the session user's normal token (next logon uses Winlogon\Shell);
@@ -150,10 +167,18 @@ fn launch_installed_overlay(fm: &Path, sh: &Path, task_ok: bool) {
     let lnk = rx_lnk();
     let _ = fs::create_dir_all(lnk.parent().unwrap());
     soft(tr!("installer.overlay_is_not_running_now_it_starts_at"), shortcut(&lnk, sh, "--overlay"));
-    if !(task_ok && crate::task::run("rs-overlay").is_ok())
-        && !winrust_common::launch::session_user_args(sh, &["--overlay"])
-    {
-        let _ = Command::new(winrust_common::launch::system_program("explorer.exe")).arg(&lnk).spawn();
+    match live_launch_after_install(shell_set, winrust_common::settings::explorer_shell()) {
+        LiveLaunch::Overlay => {
+            if !(task_ok && crate::task::run("rs-overlay").is_ok())
+                && !winrust_common::launch::session_user_args(sh, &["--overlay"])
+            {
+                let _ = Command::new(winrust_common::launch::system_program("explorer.exe")).arg(&lnk).spawn();
+            }
+        }
+        LiveLaunch::ShellMode => {
+            let _ = winrust_common::launch::session_user_args(sh, &[]);
+        }
+        LiveLaunch::None => {}
     }
 }
 
