@@ -1,6 +1,13 @@
 #![allow(unsafe_op_in_unsafe_fn)]
 use super::*;
 
+/// The Status column is present whenever at least one status source is switched on, even if this folder
+/// currently has no row with a status (an ordinary local folder, a clean Git repo, or before the async Git scan).
+/// This PC (drives) never shows it.
+pub(crate) fn status_column_visible(drives: bool, cloud: bool, git: bool) -> bool {
+    !drives && (cloud || git)
+}
+
 // Scale each inset separately. The Size column ends inside the selection,
 // even in the frame that the vertical scrollbar appears.
 pub(crate) const CELL_LEFT: i32 = 10;
@@ -212,9 +219,9 @@ pub unsafe fn measure_columns(list: HWND, keep: bool) {
         *m = cell_width(dc, &label, if i == 3 { size_inset() } else { sc(HEADER_RIGHT) });
         SelectObject(dc, old);
     }
-    // no availability column on This PC, nor where no row would have anything in it
-    let cloud = !drives && ST.with_borrow(|st| crate::status::any(st.rows.iter().map(|r| r.avail)));
-    if !cloud { min[3] = 0; }
+    // Status is shown on every normal folder while its cloud/Git switches are on; an empty cell is meaningful too.
+    let status_col = status_column_visible(drives, crate::status_opts::cloud_on(), crate::status_opts::git_on());
+    if !status_col { min[3] = 0; }
     let old = SelectObject(dc, f_reg as HGDIOBJ);
     let mut fit = |k: usize, s: &str| {
         let width = cell_width(dc, s, if k == 2 { size_inset() } else { sc(CELL_RIGHT) });
@@ -227,7 +234,7 @@ pub unsafe fn measure_columns(list: HWND, keep: bool) {
         // from the format and the largest number, even after 2,000 subfolders.
         if !drives {
             for example in ["1024 KB", "1024.0 MB", "9999.99 GB"] { fit(2, example); }
-            if cloud {
+            if status_col {
                 if crate::status_opts::cloud_on() { for ex in [crate::availability::ONLINE, crate::availability::LOCAL, crate::availability::ALWAYS] { fit(3, crate::availability::text(ex)); } }
                 if crate::status_opts::git_on() { for ex in [crate::status::GIT_CONFLICT, crate::status::GIT_DELETED, crate::status::GIT_MODIFIED, crate::status::GIT_RENAMED, crate::status::GIT_STAGED, crate::status::GIT_UNTRACKED] { fit(3, crate::status::git_text(ex)); } }
             }
@@ -264,7 +271,7 @@ pub unsafe fn measure_columns(list: HWND, keep: bool) {
     ReleaseDC(list, dc);
     DeleteObject(f_bold as HGDIOBJ);
     let mut prev = COL_W.with(|c| c.get());
-    if !cloud { prev[3] = 0; } // a width kept from before must not hold an empty column open
+    if !status_col { prev[3] = 0; } // a width kept from before must not hold a hidden column open
     COL_MIN.set(min);
     let want = [min[0].max(with_bar), min[1], min[2], min[3]];
     COL_W.set(if keep { [prev[0].max(want[0]), prev[1].max(want[1]), prev[2].max(want[2]), prev[3].max(want[3])] } else { want });
@@ -308,6 +315,15 @@ pub fn drive_columns(list: HWND, drives: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn status_column_shows_whenever_a_status_source_is_enabled() {
+        assert!(!status_column_visible(true, true, true));
+        assert!(status_column_visible(false, true, false));
+        assert!(status_column_visible(false, false, true));
+        assert!(status_column_visible(false, true, true));
+        assert!(!status_column_visible(false, false, false));
+    }
 
     #[test]
     fn details_end_at_the_scrollbar_with_no_trailing_column() {

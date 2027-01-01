@@ -71,10 +71,6 @@ pub(crate) fn text(v: u8) -> String {
     if git_priority(git) >= cloud_priority(cloud) { format!("{g} · {c}") } else { format!("{c} · {g}") }
 }
 
-pub(crate) fn any(states: impl Iterator<Item = u8>) -> bool {
-    states.into_iter().any(|v| cloud_visible(v) != 0 || has_git(git_visible(v)))
-}
-
 pub(crate) fn label() -> &'static str { tr!("rust_explorer.status_column") }
 
 /// No status heading on This PC, whose rows are drives.
