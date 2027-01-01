@@ -262,12 +262,13 @@ pub(crate) fn run_shell() {
         } else {
             thread::sleep(Duration::from_millis(50));
         }
-        if tray_ready() { break; } // older topbar without the event: fall back to the windows
         // What the user sees first: the desktop's blank colour until the desktop window shows, then the bar. Logged once
-        // each so a slow sign-in can be read back from this file ("bar window up after 18s").
+        // each so a slow sign-in can be read back from this file ("bar window up after 18s"). Checked before the
+        // tray-ready break so the windows that completed the start are still named.
         if !bar_seen && bar_up() { bar_seen = true; log(&format!("bar window up after {:?}", wait_start.elapsed())); }
         if !tray_seen && shell_tray_up() { tray_seen = true; log(&format!("tray host window up after {:?}", wait_start.elapsed())); }
         if !desk_seen && desktop_shown() { desk_seen = true; log(&format!("desktop window shown after {:?}", wait_start.elapsed())); }
+        if tray_ready() { break; } // older topbar without the event: fall back to the windows
         if bar_running() {
             missing_since = None;
         } else {
