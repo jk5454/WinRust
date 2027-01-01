@@ -6,14 +6,8 @@ use std::path::Path;
 mod cloud;
 mod onedrive;
 
-/// OneDrive's roots plus other registered local sync roots (Nutstore, ...).
-pub fn onedrive_roots() -> Vec<PathBuf> {
-    let mut roots = onedrive::roots();
-    for p in cloud::local_roots() {
-        if !roots.iter().any(|q| pins::same_path(q, &p)) { roots.push(p); }
-    }
-    roots
-}
+/// OneDrive's registered local roots (other providers are grouped separately).
+pub fn onedrive_roots() -> Vec<PathBuf> { onedrive::roots() }
 
 // ---------- navigation pane (left): quick access folders and the drives, like Explorer's ----------
 
@@ -170,6 +164,15 @@ pub(crate) fn quick_rows() -> (Vec<NavItem>, usize) {
         let folders = cell.get_or_init(pins::known_folders);
         let (mut rows, count) = quick_rows_for(pins::load(folders), folders, &onedrive_roots(), onedrive_hidden());
         if !onedrive_hidden() {
+            for g in cloud::groups() {
+                let group_path = PathBuf::from(format!("{CLOUD_GROUP_PREFIX}{}", g.key));
+                rows.push(NavItem { title: g.title, path: group_path.clone(), glyph: ONEDRIVE_GLYPH, cap: None, sec: None, depth: 0 });
+                if super::nav_tree::is_expanded(&group_path) {
+                    for (title, path) in g.children {
+                        rows.push(NavItem { title, path, glyph: ONEDRIVE_GLYPH, cap: None, sec: None, depth: 1 });
+                    }
+                }
+            }
             for (title, pseudo) in cloud::namespace_entries() {
                 let path = PathBuf::from(&pseudo);
                 if !rows.iter().any(|it| it.path == path) {
@@ -205,6 +208,11 @@ fn quick_rows_for(paths: Vec<PathBuf>, folders: &[pins::KnownFolder], roots: &[P
 fn cloud_row(path: PathBuf, registered: &Path) -> NavItem {
     let title = cloud::display_name(registered).unwrap_or_else(|| pins::title(registered, &[]));
     NavItem { title, path, glyph: ONEDRIVE_GLYPH, cap: None, sec: None, depth: 0 }
+}
+
+pub(crate) fn toggle_cloud_group(p: &Path) {
+    let h = NAVWND.get() as HWND;
+    if !h.is_null() { super::nav_tree::toggle_node(h, p); }
 }
 
 pub fn is_automatic_onedrive_row(i: usize) -> bool {

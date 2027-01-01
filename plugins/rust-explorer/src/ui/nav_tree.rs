@@ -38,6 +38,7 @@ impl NavTree {
 
     /// True for real filesystem roots and folders that can host child subdirectories.
     pub(crate) fn can_expand(path: &Path) -> bool {
+        if super::is_cloud_group(path) { return true; }
         let Some(s) = path.to_str() else { return false };
         if s.is_empty()
             || s == crate::HOME
@@ -67,7 +68,7 @@ impl NavTree {
             return false;
         }
         self.expanded.insert(key.clone());
-        !self.children.contains_key(&key)
+        !super::is_cloud_group(path) && !self.children.contains_key(&key)
     }
 
     /// Explicitly expands or collapses `path`; returns `(state_changed, needs_scan)`.
@@ -75,7 +76,7 @@ impl NavTree {
         let key = Self::norm_key(path);
         if open {
             let changed = self.expanded.insert(key.clone());
-            let needs = !self.children.contains_key(&key);
+            let needs = !super::is_cloud_group(path) && !self.children.contains_key(&key);
             (changed, needs)
         } else {
             (self.expanded.remove(&key), false)
@@ -153,9 +154,8 @@ thread_local! {
 }
 
 pub(crate) fn row_expandable(it: &NavItem) -> bool {
-    it.sec.is_none()
-        && NavTree::can_expand(&it.path)
-        && (it.depth > 0 || it.cap.is_some() || it.glyph == "\u{E756}")
+    it.sec.is_none() && (super::is_cloud_group(&it.path)
+        || (it.glyph != "\u{E753}" && NavTree::can_expand(&it.path) && (it.depth > 0 || it.cap.is_some() || it.glyph == "\u{E756}")))
 }
 
 pub(crate) fn is_expanded(path: &Path) -> bool {
@@ -180,7 +180,7 @@ pub(crate) fn chevron_hit(it: &NavItem, x: i32) -> bool {
 }
 
 fn spawn_scan(nav_hwnd: HWND, dir: PathBuf) {
-    if nav_hwnd.is_null() {
+    if nav_hwnd.is_null() || super::is_cloud_group(&dir) {
         return;
     }
     let parent = unsafe { GetParent(nav_hwnd) };

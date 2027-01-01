@@ -56,7 +56,8 @@ pub(crate) unsafe fn paint_nav(hwnd: HWND) {
             let label = labels::color(&it.path);
             let is_fav = it.glyph == FAVORITE_GLYPH;
             let expandable = nav_tree::row_expandable(it);
-            let tree_indent = i32::from(it.depth) * sc(14) + if expandable { sc(14) } else { 0 };
+            let cloud_child = it.depth > 0 && it.glyph == "\u{E753}";
+            let tree_indent = i32::from(it.depth) * sc(14) + if expandable || cloud_child { sc(14) } else { 0 };
             let inset = if is_fav { sc(12) } else { tree_indent };
             let line = rc(r.left + inset, y, r.right, y + sc(spacing.nav_row)); // the title line (a drive has its usage bar below it)
             if expandable {
@@ -257,7 +258,7 @@ pub unsafe extern "system" fn nav_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             } else if let Some(i) = nav_row_at(y) {
                 let (sec, toggle_path) = NAV.with_borrow(|n| match n.get(i) {
                     Some(it) if it.sec.is_some() => (it.sec, None),
-                    Some(it) if nav_tree::chevron_hit(it, x) => (None, Some(it.path.clone())),
+                    Some(it) if super::is_cloud_group(&it.path) || nav_tree::chevron_hit(it, x) => (None, Some(it.path.clone())),
                     _ => (None, None),
                 });
                 if let Some(sec) = sec {

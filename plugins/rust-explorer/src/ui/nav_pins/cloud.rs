@@ -1,6 +1,7 @@
 //! Cloud/sync roots registered with Windows: CFAPI sync roots (`SyncRootManager`) and virtual shell namespaces
-//! (`MyComputer\NameSpace`). Local roots (OneDrive, Nutstore, ...) become automatic Quick access folders; virtual
-//! namespaces (Baidu Netdisk) become entries whose click runs the shell's default action, like Windows Explorer.
+//! (`MyComputer\NameSpace`). Nutstore's roots are grouped under one expandable "坚果云" node; other local roots
+//! (OneDrive) stay flat automatic Quick access rows; virtual namespaces (Baidu Netdisk) become entries whose click
+//! runs the shell's default action, like Windows Explorer.
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
@@ -13,6 +14,13 @@ const MYCOMPUTER_NS: [&str; 2] = [
     r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\MyComputer\NameSpace",
     r"HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\MyComputer\NameSpace",
 ];
+
+
+pub(super) struct Group {
+    pub(super) key: String,
+    pub(super) title: String,
+    pub(super) children: Vec<(String, PathBuf)>,
+}
 
 struct Com(bool);
 impl Drop for Com {
@@ -35,10 +43,12 @@ fn resolve(clsid: &str) -> Option<(String, String)> {
 }
 
 struct Discovered {
-    local: Vec<PathBuf>,
+    groups: Vec<Group>,
     titles: HashMap<String, String>,
     namespaces: Vec<(String, String)>, // (title, pseudo path "::shellns:{clsid}")
 }
+
+fn key(path: &std::path::Path) -> String { path.to_string_lossy().trim_end_matches(['\\', '/']).to_ascii_lowercase() }
 
 fn standard_ns(clsid: &str) -> bool {
     const STANDARD: [&str; 11] = [
@@ -51,30 +61,48 @@ fn standard_ns(clsid: &str) -> bool {
     STANDARD.contains(&c.as_str())
 }
 
-fn key(path: &std::path::Path) -> String { path.to_string_lossy().trim_end_matches(['\\', '/']).to_ascii_lowercase() }
-
 fn discover() -> Discovered {
     let _com = com();
-    let mut d = Discovered { local: Vec::new(), titles: HashMap::new(), namespaces: Vec::new() };
-    let mut add = |name: String, path: String| {
-        let p = PathBuf::from(&path);
-        if !p.is_absolute() || !p.is_dir() { return; }
-        let k = key(&p);
-        if let std::collections::hash_map::Entry::Vacant(e) = d.titles.entry(k) {
-            e.insert(if name.trim().is_empty() { String::new() } else { name.trim().to_string() });
-            d.local.push(p);
-        }
-    };
+    let mut d = Discovered { groups: Vec::new(), titles: HashMap::new(), namespaces: Vec::new() };
+    // Nutstore: one expandable "坚果云" group; the mirror-root namespace becomes the group itself, the other roots children.
+    let (mut nut_title, mut nut_mirror, mut nut_children) = (String::new(), None::<String>, Vec::<(String, PathBuf)>::new());
     for sub in winrust_common::reg::subkeys(SYNC_ROOTS) {
         let Some(clsid) = winrust_common::reg::get_text(&format!(r"{SYNC_ROOTS}\{sub}"), "NamespaceCLSID") else { continue; };
-        if let Some((name, path)) = resolve(clsid.trim()) { add(name, path); }
+        let Some((name, path)) = resolve(clsid.trim()) else { continue; };
+        let p = PathBuf::from(&path);
+        if !p.is_absolute() || !p.is_dir() { continue; }
+        let lk = key(&p);
+        let title = if name.trim().is_empty() { String::new() } else { name.trim().to_string() };
+        match d.titles.entry(lk) {
+            std::collections::hash_map::Entry::Vacant(e) => { e.insert(title); }
+            std::collections::hash_map::Entry::Occupied(_) => {}
+        }
+        if sub.to_ascii_lowercase().starts_with("nutstore") {
+            if sub.to_ascii_lowercase().contains("mirror-root") {
+                nut_mirror = Some(path);
+                if !name.trim().is_empty() { nut_title = name.trim().to_string(); }
+            } else {
+                let title = if name.trim().is_empty() { p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default() } else { name.trim().to_string() };
+                if !nut_children.iter().any(|(_, q)| q == &p) { nut_children.push((title, p)); }
+            }
+        }
+    }
+    // Children that are the mirror path itself are not projects; drop them.
+    if let Some(m) = &nut_mirror {
+        let mk = key(std::path::Path::new(m));
+        nut_children.retain(|(_, p)| key(p) != mk);
+    }
+    if !nut_children.is_empty() {
+        let title = if nut_title.is_empty() { "坚果云".to_string() } else { nut_title };
+        nut_children.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
+        d.groups.push(Group { key: "Nutstore".into(), title, children: nut_children });
     }
     for root in MYCOMPUTER_NS {
         for sub in winrust_common::reg::subkeys(root) {
-            if !sub.starts_with('{') { continue; }
+            if !sub.starts_with('{') || standard_ns(&sub) { continue; }
             let Some((name, _)) = resolve(&sub) else { continue; };
             let upper = name.to_ascii_uppercase();
-            if name.trim().is_empty() || upper.starts_with("CLSID") || upper.starts_with("THISPC") || standard_ns(&sub) { continue; }
+            if name.trim().is_empty() || upper.starts_with("CLSID") || upper.starts_with("THISPC") { continue; }
             let pseudo = format!("::shellns:{sub}");
             if !d.namespaces.iter().any(|(_, p)| p.eq_ignore_ascii_case(&pseudo)) {
                 d.namespaces.push((name, pseudo));
@@ -95,9 +123,9 @@ fn ensure() -> std::sync::MutexGuard<'static, Option<Discovered>> {
     g
 }
 
-/// Local folders of registered cloud sync roots (OneDrive/坚果云/其他 CFAPI 提供程序).
-pub(super) fn local_roots() -> Vec<PathBuf> {
-    ensure().as_ref().map_or_else(Vec::new, |d| d.local.clone())
+/// Registered cloud groups with their project children (Nutstore).
+pub(super) fn groups() -> Vec<Group> {
+    ensure().as_ref().map_or_else(Vec::new, |d| d.groups.iter().map(|g| Group { key: g.key.clone(), title: g.title.clone(), children: g.children.clone() }).collect())
 }
 
 /// Display name of a registered root, when the provider gave one.

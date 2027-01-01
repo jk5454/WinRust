@@ -155,6 +155,9 @@ pub(super) unsafe fn on_ui(h: HWND, wp: WPARAM, lp: LPARAM) -> LRESULT {
             20 if ui::nav_path(lp as usize).is_some_and(|p| p.as_os_str() == ui::SAVENET) => { if let Some(p) = ui::place_to_save() { edit_pin(h, &p, pins::Action::Pin); } }
             20 if ui::nav_path(lp as usize).is_some_and(|p| p.as_os_str() == ui::RECENT) => show_recent(h),
             20 if ui::nav_path(lp as usize).is_some_and(|p| p.as_os_str() == ui::FAVORITES) => labels::flip_folded(),
+            20 if ui::nav_path(lp as usize).is_some_and(|p| ui::is_cloud_group(&p)) => {
+                if let Some(p) = ui::nav_path(lp as usize) { ui::toggle_cloud_group(&p); }
+            }
             20 if ui::nav_path(lp as usize).is_some_and(|p| ui::is_shellns(&p)) => {
                 if let Some(c) = ui::nav_path(lp as usize).as_deref().and_then(ui::shellns_clsid) { navigate::open_shellns(&c); }
             }

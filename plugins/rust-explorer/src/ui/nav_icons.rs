@@ -60,7 +60,7 @@ fn source(path: &Path, home: &Path, onedrive: &[PathBuf]) -> Source {
         MAPDRIVE => Source::Shell(NETWORK.into()),
         THIS_PC => Source::Shell(PC.into()),
         HOME => Source::Shell(HOME.into()),
-        _ if crate::sh::is_portable(&path.to_path_buf()) || text.starts_with(SHELLNS_PREFIX) => Source::Glyph,
+        _ if crate::sh::is_portable(&path.to_path_buf()) || text.starts_with(SHELLNS_PREFIX) || text.starts_with(CLOUD_GROUP_PREFIX) => Source::Glyph,
         t if t.starts_with(r"\\wsl.localhost\") || t.starts_with(r"\\wsl$\") => Source::Shell(LINUX.into()),
         t if t.starts_with(r"\\") => Source::Stock(SIID_SERVERSHARE),
         _ if crate::is_bin(path) => Source::Bin,
