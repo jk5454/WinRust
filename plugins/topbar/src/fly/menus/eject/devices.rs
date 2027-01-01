@@ -46,9 +46,10 @@ fn parent(node: u32) -> Option<u32> {
     (unsafe { CM_Get_Parent(&mut p, node, 0) } == CR_SUCCESS).then_some(p)
 }
 
-/// The node that is removed for `disk`: the disk itself (a card) or what it hangs on (a USB stick's USB device). The
-/// search ends at a hub or at the machine's own bus, which are not the disk's to remove.
-fn removable_node(disk: u32, caps: impl Fn(u32) -> u32, up: impl Fn(u32) -> Option<u32>, boundary: impl Fn(u32) -> bool) -> Option<u32> {
+/// The node that is removed for `disk`: the disk itself (a card) or what it hangs on (a USB stick's USB device). An
+/// external USB hard disk (UAS) has no `CM_DEVCAP_REMOVABLE` on its USB device node, so a USB ancestor below the hub
+/// counts too. The search ends at a hub or at the machine's own bus, which are not the disk's to remove.
+fn removable_node(disk: u32, caps: impl Fn(u32) -> u32, up: impl Fn(u32) -> Option<u32>, boundary: impl Fn(u32) -> bool, usb: impl Fn(u32) -> bool) -> Option<u32> {
     let mut node = disk;
     for _ in 0..4 {
         if node != disk && boundary(node) { return None; }
@@ -56,9 +57,14 @@ fn removable_node(disk: u32, caps: impl Fn(u32) -> u32, up: impl Fn(u32) -> Opti
         if c & CM_DEVCAP_REMOVABLE != 0 && c & (CM_DEVCAP_DOCKDEVICE | CM_DEVCAP_SURPRISEREMOVALOK) == 0 {
             return Some(node);
         }
+        if node != disk && usb(node) { return Some(node); }
         node = up(node)?;
     }
     None
+}
+
+fn is_usb_node(id: &str) -> bool {
+    id.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("USB\\"))
 }
 
 fn is_boundary(id: &str, service: &str) -> bool {
@@ -116,7 +122,7 @@ fn letters() -> Vec<(char, Vec<u32>)> {
 /// The removable disks, one entry per device that is removed as a whole. Never the one Windows runs from.
 pub(super) fn list() -> Vec<Device> {
     let found: Vec<(u32, u32, Option<u32>)> = disks().into_iter()
-        .filter_map(|(disk, n)| removable_node(disk, |d| number(d, CM_DRP_CAPABILITIES).unwrap_or(0), parent, boundary).map(|r| (r, disk, n)))
+        .filter_map(|(disk, n)| removable_node(disk, |d| number(d, CM_DRP_CAPABILITIES).unwrap_or(0), parent, boundary, |d| instance_id(d).is_some_and(|id| is_usb_node(&id))).map(|r| (r, disk, n)))
         .collect();
     if found.is_empty() { return Vec::new(); }
     let letters = letters();
@@ -164,11 +170,15 @@ mod tests {
         // 0 disk, 1 USB device, 2 hub, 3 PCI controller
         let up = |n: u32| (n < 3).then_some(n + 1);
         let caps = |n: u32| if n == 1 || n == 2 { CM_DEVCAP_REMOVABLE } else { 0 };
-        assert_eq!(removable_node(0, caps, up, |n| n >= 2), Some(1));
-        assert_eq!(removable_node(0, |n| if n == 0 { CM_DEVCAP_REMOVABLE } else { 0 }, up, |_| false), Some(0), "a card");
-        assert_eq!(removable_node(0, |n| if n == 2 { CM_DEVCAP_REMOVABLE } else { 0 }, up, |n| n >= 2), None, "never the hub");
-        assert_eq!(removable_node(0, |_| CM_DEVCAP_REMOVABLE | CM_DEVCAP_SURPRISEREMOVALOK, up, |_| false), None);
-        assert_eq!(removable_node(0, |_| 0, up, |_| false), None);
+        assert_eq!(removable_node(0, caps, up, |n| n >= 2, |_| false), Some(1));
+        assert_eq!(removable_node(0, |n| if n == 0 { CM_DEVCAP_REMOVABLE } else { 0 }, up, |_| false, |_| false), Some(0), "a card");
+        assert_eq!(removable_node(0, |n| if n == 2 { CM_DEVCAP_REMOVABLE } else { 0 }, up, |n| n >= 2, |_| false), None, "never the hub");
+        assert_eq!(removable_node(0, |_| CM_DEVCAP_REMOVABLE | CM_DEVCAP_SURPRISEREMOVALOK, up, |_| false, |_| false), None);
+        assert_eq!(removable_node(0, |_| 0, up, |_| false, |_| false), None);
+        // an external USB disk (UAS): neither the disk node nor the USB device node is CM_DEVCAP_REMOVABLE,
+        // but the USB ancestor below the hub is the node Windows removes.
+        assert_eq!(removable_node(0, |_| 0, up, |n| n >= 2, |n| n == 1), Some(1));
+        assert_eq!(removable_node(0, |_| 0, up, |n| n >= 2, |_| false), None);
     }
 
     #[test]
