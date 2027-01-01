@@ -191,6 +191,8 @@ fn main() {
             let d = CreateWindowExW(WS_EX_TOOLWINDOW, pm.as_ptr(), w("rs-desktop").as_ptr(), desk::DESKTOP_STYLE, vx, vy, vw, vh, 0 as _, 0 as _, inst, ptr::null());
             SetWindowPos(d, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
             boot_trace::mark("desktop: window shown");
+            // after the first paint: the icon rows and the Shell registration no longer hold up the wallpaper
+            PostMessageW(d, wm::WM_DESK_FIRST, 0, 0);
             ptr::null_mut()
         } else {
             shellbags::warmup();

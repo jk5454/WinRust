@@ -110,21 +110,30 @@ pub(super) unsafe fn on_create(h: HWND) -> LRESULT {
         // OLE finds the parent through transparent list margins or the live desktop wallpaper.
         let _ = sh::register_drop(h as _, h as isize);
         if desk() {
-            boot_trace::mark("on_create: before icon rows");
-            load(h, sh::desktop_dirs().into_iter().next().unwrap_or_default());
-            boot_trace::mark("on_create: icon rows loaded");
-            use windows::Win32::UI::Shell::{FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Music, FOLDERID_Pictures, FOLDERID_Videos};
-            let mut dirs: Vec<PathBuf> = [&FOLDERID_Desktop, &FOLDERID_Downloads, &FOLDERID_Documents, &FOLDERID_Pictures, &FOLDERID_Music, &FOLDERID_Videos].iter().filter_map(|id| sh::known_dir(id)).collect();
-            dirs.extend(pins::load(&[]));
-            boot_trace::mark("on_create: quick access pins");
-            shellwin::register_resident(&dirs);
-            boot_trace::mark("on_create: shellwin registered");
-            classic::start(h);
-            boot_trace::mark("on_create: done");
+            // The icon rows and the Shell registration load once the window is on screen (WM_DESK_FIRST, posted by main
+            // after ShowWindow): reading a OneDrive desktop and registering the Shell windows took seconds right after
+            // sign-in, and the plain desktop colour stayed on screen until the window showed.
+            boot_trace::mark("on_create: desktop loads deferred");
         } else {
             listing::start(h);
         }
         0
+}
+
+/// `WM_DESK_FIRST`: the desktop window is shown and painted; now its icon rows, the quick-access pins and the Shell
+/// window registration for Explorer's folder windows.
+pub(super) unsafe fn desk_first(h: HWND) {
+        boot_trace::mark("desk_first: start");
+        load(h, sh::desktop_dirs().into_iter().next().unwrap_or_default());
+        boot_trace::mark("desk_first: icon rows loaded");
+        use windows::Win32::UI::Shell::{FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Music, FOLDERID_Pictures, FOLDERID_Videos};
+        let mut dirs: Vec<PathBuf> = [&FOLDERID_Desktop, &FOLDERID_Downloads, &FOLDERID_Documents, &FOLDERID_Pictures, &FOLDERID_Music, &FOLDERID_Videos].iter().filter_map(|id| sh::known_dir(id)).collect();
+        dirs.extend(pins::load(&[]));
+        boot_trace::mark("desk_first: quick access pins");
+        shellwin::register_resident(&dirs);
+        boot_trace::mark("desk_first: shellwin registered");
+        classic::start(h);
+        boot_trace::mark("desk_first: done");
 }
 
 pub(super) unsafe fn on_ui(h: HWND, wp: WPARAM, lp: LPARAM) -> LRESULT {
