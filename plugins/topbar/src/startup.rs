@@ -308,6 +308,7 @@ pub(super) fn run() {
         // Like Explorer: the bar window, tray host and all startup state are ready, and the message loop is one
         // instruction away. Now release rs-shell's Run/RunOnce/Startup entries (TRAY_READY_EVENT), so tray apps can
         // register their icons immediately; TaskbarCreated was announced above for anything started earlier.
+        crate::pins::icons::post_if_ready(hwnd); // pin icons that finished before the bar stored its handle above
         crate::tray::signal_tray_ready();
         boot_trace::mark("run: tray ready signalled");
         let mut m: MSG = zeroed();

@@ -154,12 +154,22 @@ unsafe fn taskband_links() -> Vec<((String, String), PathBuf)> {
     out
 }
 
-/// Pinned apps (the .lnk files Windows keeps for the taskbar) with their icons and target exe.
+/// `topbar-taskband\pins.log`: one line per pin, problems marked, so a blank icon or a dead pin shows up without looking at the bar.
+/// Written again when the icons that load in the background arrive (`pins::icons`).
+pub(super) fn write_pins_log() {
+    let log: String = PINS.with_borrow(|p| p.iter().map(|x| format!("{}{} | {} {}\n", if x.icon.is_null() { "NO-ICON " } else { "" }, if !x.target.is_empty() && !std::path::Path::new(&x.target).exists() { "MISSING-TARGET" } else { "ok" }, x.target, x.args)).collect());
+    let _ = with_user_rights(|| std::fs::write(appdata_file(r"topbar-taskband\pins.log"), log));
+}
+
+/// Pinned apps (the .lnk files Windows keeps for the taskbar) with their target exe. Their icons arrive from the icon
+/// workers (`pins::icons`): the shell's first icon extraction after sign-in can take seconds, and waiting for it here
+/// kept the bar's windows (and its tray host) from coming up on a cold boot. An icon a pin already has stays.
 pub(crate) unsafe fn load_pins() {
     let Some(appdata) = std::env::var_os("APPDATA") else { return };
     let replacement = i18n::replacement_file_manager();
     file_manager::set_replacement(replacement.clone());
-    PINS.with_borrow_mut(|pins| pins.drain(..).for_each(|p| { DestroyIcon(p.icon); }));
+    let old: Vec<(Vec<u16>, String, HICON)> = PINS.with_borrow_mut(|pins| pins.drain(..).map(|p| (p.lnk, p.target, p.icon)).collect());
+    super::icons::reset(); // what an earlier pass queued or left in flight belongs to the old pins
     let dir = PathBuf::from(appdata).join(r"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar");
     let mut files: Vec<_> = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk"))).collect();
     files.sort();
@@ -180,10 +190,21 @@ pub(crate) unsafe fn load_pins() {
     let order: Vec<String> = std::fs::read_to_string(pin_order_file()).unwrap_or_default().lines().map(|l| l.to_lowercase()).collect();
     let files = arrange_pins(files, |f| pin_key(&wide(&f.to_string_lossy())), &fav, &order);
     let suppressed = std::fs::read_to_string(unpinned_file()).unwrap_or_default().lines().any(|s| s == file_manager::UNPINNED);
-    PINS.set(load_pin_files(files, replacement.as_deref(), suppressed));
-    // topbar-taskband\pins.log: one line per pin, problems marked, so a blank icon or a dead pin shows up without looking at the bar
-    let log: String = PINS.with_borrow(|p| p.iter().map(|x| format!("{}{} | {} {}\n", if x.icon.is_null() { "NO-ICON " } else { "" }, if !x.target.is_empty() && !std::path::Path::new(&x.target).exists() { "MISSING-TARGET" } else { "ok" }, x.target, x.args)).collect());
-    let _ = with_user_rights(|| std::fs::write(appdata_file(r"topbar-taskband\pins.log"), log));
+    let mut pins = load_pin_files_with(files, replacement.as_deref(), suppressed, false);
+    let mut old = old;
+    for p in pins.iter_mut() {
+        if let Some(i) = old.iter().position(|(lnk, target, _)| *lnk == p.lnk && *target == p.target) {
+            p.icon = old.swap_remove(i).2;
+        }
+    }
+    for (_, _, icon) in old {
+        if !icon.is_null() { DestroyIcon(icon); }
+    }
+    for p in pins.iter().filter(|p| p.icon.is_null()) {
+        super::icons::request(p.lnk.clone(), p.target.clone());
+    }
+    PINS.set(pins);
+    write_pins_log();
     // once: a File Explorer pin for a new install, unless the user's original pin already fills that slot
     let marker = appdata_file("topbar-explorer-pin.txt");
     if let Some(rx) = i18n::file_manager().filter(|_| !marker.exists()) {
@@ -194,7 +215,13 @@ pub(crate) unsafe fn load_pins() {
     }
 }
 
-pub(crate) unsafe fn load_pin_files(files: Vec<PathBuf>, replacement: Option<&std::path::Path>, mut manager_seen: bool) -> Vec<Pin> {
+#[cfg(test)]
+pub(crate) unsafe fn load_pin_files(files: Vec<PathBuf>, replacement: Option<&std::path::Path>, manager_seen: bool) -> Vec<Pin> {
+    load_pin_files_with(files, replacement, manager_seen, true)
+}
+
+/// `icons`: false leaves every `icon` null — `load_pins` asks the icon workers for them.
+pub(super) unsafe fn load_pin_files_with(files: Vec<PathBuf>, replacement: Option<&std::path::Path>, mut manager_seen: bool, icons: bool) -> Vec<Pin> {
     let mut pins = Vec::new();
     for f in files {
         let lnk = wide(&f.to_string_lossy());
@@ -204,13 +231,13 @@ pub(crate) unsafe fn load_pin_files(files: Vec<PathBuf>, replacement: Option<&st
         if let Some(rx) = replacement.filter(|rx| file_manager::is_alias(Some(&lnk), &target, &args, &aumid, rx)) {
             if !manager_seen {
                 let target = rx.to_string_lossy().into_owned();
-                let icon = lnk_icon(&wide(&target), &target);
+                let icon = if icons { lnk_icon(&wide(&target), &target) } else { null_mut() };
                 pins.push(Pin { lnk, target: target.to_lowercase(), args, aumid, icon, file_manager: true });
                 manager_seen = true;
             }
         } else {
             let target = fix_msix_pin(&lnk, &target).unwrap_or(target);
-            let icon = lnk_icon(&lnk, &target);
+            let icon = if icons { lnk_icon(&lnk, &target) } else { null_mut() };
             pins.push(Pin { lnk, target, args, aumid, icon, file_manager: false });
         }
     }

@@ -8,6 +8,7 @@ mod relaunch;
 pub(crate) use relaunch::{pin_relaunch, relaunch_of};
 mod args;
 pub(crate) use args::pin_window;
+pub(crate) mod icons; // pin icons rendered off the UI thread (a cold shell's first extraction can take seconds)
 mod load;
 mod store;
 pub(crate) use store::{pin_store_app, store_window_id};
