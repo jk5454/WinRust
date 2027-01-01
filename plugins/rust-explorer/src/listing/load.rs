@@ -77,7 +77,11 @@ fn load_with(h: HWND, dir: PathBuf, ready: Option<Ready>) {
             if now != sort && !is_home(&dir) { sort_rows(&mut rows, now.0, now.1, group_by(&dir)); } // a header was clicked meanwhile
             Some(rows)
         }
-        None => rows_of(&dir),
+        None => {
+            let rows = rows_of(&dir);
+            if desk() { boot_trace::mark("load: rows read"); }
+            rows
+        }
     };
     let Some(rows) = rows else {
         set_sort(sort);
@@ -197,7 +201,9 @@ pub(super) fn load_rows(h: HWND, dir: PathBuf, seen: Option<std::time::SystemTim
     if desk() {
         put(list, LVM_DELETEALLITEMS, 0, 0);
         desk::fill(list, n);
+        boot_trace::mark("load: desk filled");
         desk::autosort::after_reload(list);
+        boot_trace::mark("load: desk autosort");
     } else if grouped_icons {
         unsafe { fill_icon_groups_at(list, keep_group_y); }
     } else if same {

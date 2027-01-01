@@ -116,7 +116,9 @@ pub(super) unsafe fn on_create(h: HWND) -> LRESULT {
             use windows::Win32::UI::Shell::{FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Music, FOLDERID_Pictures, FOLDERID_Videos};
             let mut dirs: Vec<PathBuf> = [&FOLDERID_Desktop, &FOLDERID_Downloads, &FOLDERID_Documents, &FOLDERID_Pictures, &FOLDERID_Music, &FOLDERID_Videos].iter().filter_map(|id| sh::known_dir(id)).collect();
             dirs.extend(pins::load(&[]));
+            boot_trace::mark("on_create: quick access pins");
             shellwin::register_resident(&dirs);
+            boot_trace::mark("on_create: shellwin registered");
             classic::start(h);
             boot_trace::mark("on_create: done");
         } else {
