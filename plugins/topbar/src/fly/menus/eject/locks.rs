@@ -1,7 +1,8 @@
 //! Which programs keep a removable device open. Used only after Windows refuses to eject it: a short-lived copy of
 //! topbar (`topbar --eject-scan <drives>`) reads the system handle table and prints `pid<TAB>path` for every file on
-//! the device. Running the scan in its own process lets a hanging name query be skipped with a timeout and killed at
-//! the deadline: no leaked duplicate handle in the bar, which would itself block the eject. Read-only.
+//! the device. A handle's volume serial is checked first, so only the device's own handles are named. Running the scan
+//! in its own process lets a hanging query be skipped with a timeout and killed at the deadline: no leaked duplicate
+//! handle in the bar, which would itself block the eject. Read-only.
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
     ffi::c_void,
@@ -10,12 +11,12 @@ use std::{
     os::windows::{io::AsRawHandle, process::CommandExt},
     process::{Command, Stdio},
     ptr::null_mut,
-    sync::mpsc,
+    sync::mpsc::{self, TryRecvError},
     time::{Duration, Instant},
 };
 use windows_sys::Win32::{
     Foundation::{CloseHandle, DUPLICATE_SAME_ACCESS, DuplicateHandle, HANDLE, INVALID_HANDLE_VALUE},
-    Storage::FileSystem::{FILE_TYPE_DISK, GetFileType, QueryDosDeviceW},
+    Storage::FileSystem::GetVolumeInformationW,
     System::{
         Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS},
         Threading::{GetCurrentProcess, OpenProcess, PROCESS_DUP_HANDLE},
@@ -24,9 +25,10 @@ use windows_sys::Win32::{
 
 const SYSTEM_EXTENDED_HANDLE_INFORMATION: u32 = 64;
 const STATUS_INFO_LENGTH_MISMATCH: i32 = 0xC000_0004u32 as i32;
-const OBJECT_NAME_INFORMATION: u32 = 1;
+const FILE_FS_VOLUME_INFORMATION: u32 = 1;
+const FILE_NAME_INFORMATION: u32 = 9;
 const MAX_SNAPSHOT: usize = 256 << 20;
-const QUERY_TIMEOUT: Duration = Duration::from_millis(300);
+const QUERY_TIMEOUT: Duration = Duration::from_millis(100);
 const SCAN_TIMEOUT: Duration = Duration::from_secs(12);
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -44,34 +46,59 @@ struct HandleEntry {
 }
 
 #[repr(C)]
-struct UnicodeString {
-    length: u16,
-    maximum_length: u16,
-    buffer: *mut u16,
+struct IoStatusBlock {
+    status: isize,
+    information: usize,
 }
 
 #[link(name = "ntdll")]
 unsafe extern "system" {
     fn NtQuerySystemInformation(class: u32, info: *mut c_void, len: u32, ret: *mut u32) -> i32;
-    fn NtQueryObject(handle: HANDLE, class: u32, info: *mut c_void, len: u32, ret: *mut u32) -> i32;
+    fn NtQueryVolumeInformationFile(handle: HANDLE, iosb: *mut IoStatusBlock, info: *mut c_void, len: u32, class: u32) -> i32;
+    fn NtQueryInformationFile(handle: HANDLE, iosb: *mut IoStatusBlock, info: *mut c_void, len: u32, class: u32) -> i32;
 }
 
-/// Object-manager path of a disk handle (`\Device\HarddiskVolumeN\...`), with no file system I/O.
-fn object_path(h: HANDLE) -> Option<String> {
-    let mut cap = 1024usize;
-    loop {
-        let mut buf = vec![0u64; cap.div_ceil(8)];
-        let mut ret = 0u32;
-        let st = unsafe { NtQueryObject(h, OBJECT_NAME_INFORMATION, buf.as_mut_ptr().cast(), (buf.len() * 8) as u32, &mut ret) };
-        if st == 0 {
-            let name = unsafe { &*buf.as_ptr().cast::<UnicodeString>() };
-            if name.buffer.is_null() || name.length == 0 { return None; }
-            let chars = unsafe { std::slice::from_raw_parts(name.buffer, (name.length as usize) / 2) };
-            return Some(String::from_utf16_lossy(chars));
-        }
-        if st != STATUS_INFO_LENGTH_MISMATCH { return None; }
-        cap = (ret as usize).max(cap * 2).div_ceil(8) * 8;
-        if cap > (1 << 20) { return None; }
+/// The volume serial of a file/directory/volume handle, or None when the handle is not on a local volume.
+fn handle_serial(h: HANDLE) -> Option<u32> {
+    let mut iosb = IoStatusBlock { status: 0, information: 0 };
+    let mut buf = [0u64; 32];
+    let st = unsafe { NtQueryVolumeInformationFile(h, &mut iosb, buf.as_mut_ptr().cast(), 256, FILE_FS_VOLUME_INFORMATION) };
+    if st != 0 || iosb.status != 0 { return None; }
+    Some(unsafe { *(buf.as_ptr().cast::<u8>().add(8) as *const u32) }) // FILE_FS_VOLUME_INFORMATION.VolumeSerialNumber
+}
+
+/// The path of a disk handle relative to its volume root (`\folder\file`), read without touching the file system name
+/// query that can block on directory watchers and network shares.
+fn relative_path(h: HANDLE) -> Option<String> {
+    let mut iosb = IoStatusBlock { status: 0, information: 0 };
+    let mut buf = [0u64; 256];
+    let st = unsafe { NtQueryInformationFile(h, &mut iosb, buf.as_mut_ptr().cast(), (buf.len() * 8) as u32, FILE_NAME_INFORMATION) };
+    if st != 0 || iosb.status != 0 { return None; }
+    let bytes = unsafe { *(buf.as_ptr().cast::<u32>()) } as usize;
+    if bytes == 0 || bytes > buf.len() * 8 - 4 { return None; }
+    let chars = unsafe { std::slice::from_raw_parts(buf.as_ptr().cast::<u8>().add(4).cast::<u16>(), bytes / 2) };
+    Some(String::from_utf16_lossy(chars))
+}
+
+fn volume_serials(drives: &[char]) -> Vec<(u32, char)> {
+    let mut out = Vec::new();
+    for &d in drives {
+        let d = d.to_ascii_uppercase();
+        let root: Vec<u16> = format!("{d}:\\").encode_utf16().chain([0]).collect();
+        let mut serial = 0u32;
+        let ok = unsafe { GetVolumeInformationW(root.as_ptr(), null_mut(), 0, &mut serial, null_mut(), null_mut(), null_mut(), 0) };
+        if ok != 0 && serial != 0 && !out.iter().any(|&(s, _)| s == serial) { out.push((serial, d)); }
+    }
+    out
+}
+
+fn full_path(drive: char, relative: &str) -> String {
+    if relative.is_empty() || relative == "\\" {
+        format!("{}:\\", drive.to_ascii_uppercase())
+    } else if relative.starts_with('\\') || relative.starts_with('/') {
+        format!("{}:{relative}", drive.to_ascii_uppercase())
+    } else {
+        format!("{}:\\{relative}", drive.to_ascii_uppercase())
     }
 }
 
@@ -137,59 +164,6 @@ impl Drop for Procs {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct VolumePrefix {
-    key: String,
-    drive: char,
-}
-
-fn add_prefix(out: &mut Vec<VolumePrefix>, raw: &str, drive: char) {
-    let s = raw.strip_prefix(r"\\?\").unwrap_or(raw).trim_end_matches('\\').to_ascii_lowercase();
-    if !s.is_empty() && !out.iter().any(|p| p.key == s) {
-        out.push(VolumePrefix { key: s, drive });
-    }
-}
-
-fn volume_prefixes(drives: &[char]) -> Vec<VolumePrefix> {
-    let mut out = Vec::new();
-    for &d in drives {
-        let d = d.to_ascii_uppercase();
-        add_prefix(&mut out, &format!("{d}:\\"), d);
-        let dos_name: Vec<u16> = format!("{d}:").encode_utf16().chain([0]).collect();
-        let mut dos = [0u16; 1024];
-        let n = unsafe { QueryDosDeviceW(dos_name.as_ptr(), dos.as_mut_ptr(), dos.len() as u32) };
-        if n > 0 {
-            for part in dos[..n as usize].split(|&c| c == 0).filter(|p| !p.is_empty()) {
-                add_prefix(&mut out, &String::from_utf16_lossy(part), d);
-            }
-        }
-    }
-    out
-}
-
-fn on_prefix<'a>(path: &'a str, key: &str) -> Option<&'a str> {
-    let rest = path.strip_prefix(key)?;
-    (rest.is_empty() || rest.starts_with('\\')).then_some(rest)
-}
-
-fn path_on_volume(path: &str, prefixes: &[VolumePrefix]) -> bool {
-    let trimmed = path.strip_prefix(r"\\?\").unwrap_or(path);
-    let lower = trimmed.to_ascii_lowercase();
-    prefixes.iter().any(|p| on_prefix(&lower, &p.key).is_some())
-}
-
-fn display_path(raw: &str, prefixes: &[VolumePrefix]) -> String {
-    let trimmed = raw.strip_prefix(r"\\?\").unwrap_or(raw);
-    let lower = trimmed.to_ascii_lowercase();
-    for p in prefixes {
-        if on_prefix(&lower, &p.key).is_some() {
-            let tail = &trimmed[p.key.len()..];
-            return format!("{}:{}", p.drive.to_ascii_uppercase(), if tail.is_empty() { "\\" } else { tail });
-        }
-    }
-    trimmed.to_string()
-}
-
 fn process_names() -> HashMap<u32, String> {
     let mut out = HashMap::new();
     let snap = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
@@ -207,25 +181,60 @@ fn process_names() -> HashMap<u32, String> {
     out
 }
 
-type Job = (usize, mpsc::SyncSender<Option<String>>);
+const WORKERS: usize = 32;
 
-fn spawn_query_worker() -> mpsc::Sender<Job> {
-    let (tx, rx) = mpsc::channel::<Job>();
+struct Slot {
+    jobs: mpsc::Sender<usize>,
+    results: mpsc::Receiver<Option<String>>,
+    pending: Option<(u32, Instant)>,
+}
+
+fn spawn_slot(serials: &[(u32, char)]) -> Slot {
+    let (jobs, job_rx) = mpsc::channel::<usize>();
+    let (res_tx, results) = mpsc::channel::<Option<String>>();
+    let serials = serials.to_vec();
     std::thread::spawn(move || {
-        while let Ok((raw, reply)) = rx.recv() {
+        while let Ok(raw) = job_rx.recv() {
             let h = raw as HANDLE;
-            let path = object_path(h);
+            let path = handle_serial(h)
+                .and_then(|serial| serials.iter().find(|&&(s, _)| s == serial).map(|&(_, d)| d))
+                .and_then(|drive| relative_path(h).map(|rel| full_path(drive, &rel)));
             unsafe { CloseHandle(h) };
-            let _ = reply.send(path);
+            if res_tx.send(path).is_err() { break; }
         }
     });
-    tx
+    Slot { jobs, results, pending: None }
+}
+
+fn reap(slot: &mut Slot, serials: &[(u32, char)], seen: &mut HashSet<(u32, String)>, out: &mut dyn Write) {
+    let (pid, path) = match slot.results.try_recv() {
+        Ok(path) => match slot.pending.take() {
+            Some((pid, _)) => (pid, path),
+            None => return,
+        },
+        Err(TryRecvError::Empty) => {
+            if slot.pending.as_ref().is_some_and(|(_, at)| at.elapsed() > QUERY_TIMEOUT) {
+                // The worker is stuck on this handle; abandon it (it dies with this helper process) and continue.
+                *slot = spawn_slot(serials);
+            }
+            return;
+        }
+        Err(TryRecvError::Disconnected) => {
+            *slot = spawn_slot(serials);
+            return;
+        }
+    };
+    let Some(path) = path else { return; };
+    if seen.insert((pid, path.clone())) {
+        let _ = writeln!(out, "{pid}\t{path}");
+        let _ = out.flush();
+    }
 }
 
 /// The scan itself, in the helper process. Writes `pid<TAB>path` as soon as a file on one of `drives` is found.
 pub(super) fn scan_to_writer(drives: &[char], out: &mut dyn Write) {
-    let prefixes = volume_prefixes(drives);
-    if prefixes.is_empty() { return; }
+    let serials = volume_serials(drives);
+    if serials.is_empty() { return; }
     let probe = std::env::current_exe().ok().and_then(|p| std::fs::File::open(p).ok()).or_else(|| std::fs::File::open(r"C:\Windows\win.ini").ok());
     let Some(probe) = probe else { return; };
     let probe_raw = probe.as_raw_handle() as usize;
@@ -238,7 +247,7 @@ pub(super) fn scan_to_writer(drives: &[char], out: &mut dyn Write) {
     drop(probe);
     let me = unsafe { GetCurrentProcess() };
     let mut procs = Procs::new();
-    let mut worker = spawn_query_worker();
+    let mut slots: Vec<Slot> = (0..WORKERS).map(|_| spawn_slot(&serials)).collect();
     let mut seen: HashSet<(u32, String)> = HashSet::new();
     for e in &entries {
         if e.type_index != file_type || e.handle == 0 || e.pid == 0 || e.pid == my_pid as usize { continue; }
@@ -247,30 +256,27 @@ pub(super) fn scan_to_writer(drives: &[char], out: &mut dyn Write) {
         let mut dup: HANDLE = null_mut();
         let ok = unsafe { DuplicateHandle(src, e.handle as HANDLE, me, &mut dup, 0, 0, DUPLICATE_SAME_ACCESS) };
         if ok == 0 || dup.is_null() { continue; }
-        // Pipes and devices are File objects too; their name query can block on a synchronous pipe.
-        if unsafe { GetFileType(dup) } != FILE_TYPE_DISK {
-            unsafe { CloseHandle(dup) };
-            continue;
-        }
-        let (reply, wait) = mpsc::sync_channel(1);
-        if worker.send((dup as usize, reply)).is_err() {
-            worker = spawn_query_worker();
-            continue; // dropped job; the handle belongs to the old, dead worker and is released with this process
-        }
-        let path = match wait.recv_timeout(QUERY_TIMEOUT) {
-            Ok(path) => path,
-            Err(_) => {
-                worker = spawn_query_worker(); // the old worker is stuck on this handle; let it die with this process
-                None
+        loop {
+            let mut sent = false;
+            for slot in slots.iter_mut() {
+                reap(slot, &serials, &mut seen, out);
+                if slot.pending.is_some() { continue; }
+                match slot.jobs.send(dup as usize) {
+                    Ok(()) => {
+                        slot.pending = Some((pid, Instant::now()));
+                        sent = true;
+                        break;
+                    }
+                    Err(_) => *slot = spawn_slot(&serials),
+                }
             }
-        };
-        let Some(path) = path else { continue; };
-        if !path_on_volume(&path, &prefixes) { continue; }
-        let shown = display_path(&path, &prefixes);
-        if seen.insert((pid, shown.clone())) {
-            let _ = writeln!(out, "{pid}\t{shown}");
-            let _ = out.flush();
+            if sent { break; }
+            std::thread::sleep(Duration::from_millis(1));
         }
+    }
+    while slots.iter().any(|s| s.pending.is_some()) {
+        for slot in slots.iter_mut() { reap(slot, &serials, &mut seen, out); }
+        std::thread::sleep(Duration::from_millis(1));
     }
 }
 
@@ -367,17 +373,11 @@ mod tests {
     }
 
     #[test]
-    fn prefixes_match_only_the_whole_volume_name() {
-        let p = |key: &str, drive| VolumePrefix { key: key.into(), drive };
-        let prefixes = [p("e:", 'E'), p(r"\device\harddiskvolume7", 'E')];
-        assert!(path_on_volume(r"\\?\E:\folder\file.txt", &prefixes));
-        assert!(path_on_volume(r"\Device\HarddiskVolume7\folder", &prefixes));
-        assert!(path_on_volume(r"\Device\HarddiskVolume7", &prefixes));
-        assert!(!path_on_volume(r"\Device\HarddiskVolume70\folder", &prefixes));
-        assert!(!path_on_volume(r"E2:\folder", &prefixes));
-        assert_eq!(display_path(r"\\?\E:\folder\file.txt", &prefixes), r"E:\folder\file.txt");
-        assert_eq!(display_path(r"\Device\HarddiskVolume7\folder", &prefixes), r"E:\folder");
-        assert_eq!(display_path(r"\Device\HarddiskVolume7", &prefixes), r"E:\");
+    fn relative_names_become_drive_paths() {
+        assert_eq!(full_path('e', ""), r"E:\");
+        assert_eq!(full_path('e', "\\"), r"E:\");
+        assert_eq!(full_path('e', r"\folder\file.txt"), r"E:\folder\file.txt");
+        assert_eq!(full_path('E', "folder\\file.txt"), r"E:\folder\file.txt");
     }
 
     #[test]
