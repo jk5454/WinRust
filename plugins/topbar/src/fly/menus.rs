@@ -81,7 +81,7 @@ pub fn menu(cx: i32, head: Option<(HICON, &'static str, String, String)>, items:
 }
 
 pub(super) mod desktop;
-mod eject;
+pub(crate) mod eject;
 
 fn show_menu(cx: i32, head: Option<(HICON, &'static str, String, String)>, items: Vec<MItem>, desktop: Option<desktop::Look>, pick: impl FnOnce(usize) + 'static) {
     MENU_ADD.set((0, MENU_ADD.get().0));

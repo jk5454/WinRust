@@ -3,7 +3,11 @@
 use super::*;
 
 mod devices;
+mod dialog;
+mod locks;
+pub(crate) use locks::helper_main;
 use devices::Device;
+use windows_sys::Win32::UI::WindowsAndMessaging::{IDRETRY, MB_RETRYCANCEL, MB_TOPMOST};
 
 fn title() -> String {
     winrust_common::barmenu::label(crate::barmenu::Item::Hardware, 0)
@@ -36,17 +40,27 @@ pub(super) unsafe fn open_menu(x: i32) {
 }
 
 fn remove(d: &Device) {
-    if devices::eject(&d.id) {
-        if !crate::toast_enabled(opt(Opt::NoToasts)) || !crate::notif::welcome() { return; }
-        let head = tr!("topbar.safe_to_remove_hardware");
-        let body = trf!("topbar.can_now_be_safely_removed_from_the_compu", d.name);
-        let card = crate::notify_ui::ToastCard::new(crate::notify_ui::ToastSource::TrayBalloon, title(), head.into(), body, crate::clock::short_time_now(), crate::notify_ui::model::DEFAULT_TIMEOUT_MS);
-        crate::notify_ui::enqueue(card);
-        unsafe { PostMessageW(BAR.load(Relaxed) as HWND, TOAST, 0, 0) };
-        return;
+    loop {
+        if devices::eject(&d.id) {
+            if !crate::toast_enabled(opt(Opt::NoToasts)) || !crate::notif::welcome() { return; }
+            let head = tr!("topbar.safe_to_remove_hardware");
+            let body = trf!("topbar.can_now_be_safely_removed_from_the_compu", d.name);
+            let card = crate::notify_ui::ToastCard::new(crate::notify_ui::ToastSource::TrayBalloon, title(), head.into(), body, crate::clock::short_time_now(), crate::notify_ui::model::DEFAULT_TIMEOUT_MS);
+            crate::notify_ui::enqueue(card);
+            unsafe { PostMessageW(BAR.load(Relaxed) as HWND, TOAST, 0, 0) };
+            return;
+        }
+        let holders = locks::holders(&d.drives);
+        let retry = unsafe {
+            if holders.is_empty() {
+                let msg = trf!("topbar.could_not_eject_close_any_programs_or_wi", d.name);
+                MessageBoxW(null_mut(), wide(&msg).as_ptr(), wide(&title()).as_ptr(), MB_RETRYCANCEL | MB_ICONWARNING | MB_SETFOREGROUND | MB_TOPMOST) == IDRETRY
+            } else {
+                dialog::ask(d, &holders)
+            }
+        };
+        if !retry { return; }
     }
-    let msg = trf!("topbar.could_not_eject_close_any_programs_or_wi", d.name);
-    unsafe { MessageBoxW(null_mut(), wide(&msg).as_ptr(), wide(&title()).as_ptr(), MB_OK | MB_ICONWARNING | MB_SETFOREGROUND) };
 }
 
 #[test]
