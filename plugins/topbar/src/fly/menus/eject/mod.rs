@@ -7,7 +7,6 @@ mod dialog;
 mod locks;
 pub(crate) use locks::helper_main;
 use devices::Device;
-use windows_sys::Win32::UI::WindowsAndMessaging::{IDRETRY, MB_RETRYCANCEL, MB_TOPMOST};
 
 fn title() -> String {
     winrust_common::barmenu::label(crate::barmenu::Item::Hardware, 0)
@@ -23,8 +22,7 @@ pub(super) unsafe fn open_menu(x: i32) {
     let bar = PICK_BAR.get();
     let list = devices::list();
     if list.is_empty() {
-        let msg = tr!("topbar.no_devices_to_remove_safely");
-        MessageBoxW(null_mut(), wide(msg).as_ptr(), wide(&title()).as_ptr(), MB_OK | MB_ICONINFORMATION);
+        dialog::notice("\u{E88E}", winrust_common::dialog::Tone::Accent, tr!("topbar.no_devices_to_remove_safely").into());
         return;
     }
     let rows = list.iter().map(row).collect();
@@ -53,8 +51,7 @@ fn remove(d: &Device) {
         let holders = locks::holders(&d.drives);
         let retry = unsafe {
             if holders.is_empty() {
-                let msg = trf!("topbar.could_not_eject_close_any_programs_or_wi", d.name);
-                MessageBoxW(null_mut(), wide(&msg).as_ptr(), wide(&title()).as_ptr(), MB_RETRYCANCEL | MB_ICONWARNING | MB_SETFOREGROUND | MB_TOPMOST) == IDRETRY
+                dialog::retry_prompt(&d.name)
             } else {
                 dialog::ask(d, &holders)
             }
